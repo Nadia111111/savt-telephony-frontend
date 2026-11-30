@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback } from 'react';
-import { TelephonySettings, DayOfWeek } from '@/types/telephony';
+import { TelephonySettings, DayOfWeek, FeatureToggleResponse } from '@/types/telephony';
 import { useAuth } from '@/components/AuthContext';
 import { apiFetch, extractApiError } from '@/lib/api-client';
 import {
@@ -18,6 +18,8 @@ import {
   Voicemail,
   ShieldCheck,
   Lock,
+  Bot,
+  Send,
 } from 'lucide-react';
 
 const DAYS: { key: DayOfWeek; label: string; full: string }[] = [
@@ -51,6 +53,127 @@ const SECTORS = [
   { id: 5, name: 'Сектор 5 — Бухгалтерия' },
 ];
 
+type ToggleConfig = {
+  endpoint: string;
+  unavailable503Message: string;
+  unavailable404Message: string;
+  loadErrorFallback: string;
+  saveErrorFallback: string;
+};
+
+function useFeatureToggle(canManage: boolean, config: ToggleConfig) {
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [saving, setSaving] = useState<boolean>(false);
+  const [unavailableReason, setUnavailableReason] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [success, setSuccess] = useState<string | null>(null);
+
+  const fetchState = useCallback(
+    async (preserveError = false) => {
+      if (!canManage) return;
+      setLoading(true);
+      if (!preserveError) {
+        setError(null);
+      }
+      try {
+        const res = await apiFetch(config.endpoint, { cache: 'no-store' });
+        if (res.status === 404) {
+          setUnavailableReason(config.unavailable404Message);
+          setEnabled(null);
+          return;
+        }
+        if (res.status === 503) {
+          setUnavailableReason(config.unavailable503Message);
+          setEnabled(null);
+          return;
+        }
+        if (res.status === 403) {
+          setError('Нет доступа к этой настройке');
+          return;
+        }
+        if (!res.ok) {
+          setError(await extractApiError(res, `${config.loadErrorFallback} (${res.status})`));
+          return;
+        }
+        const data: FeatureToggleResponse = await res.json();
+        setEnabled(Boolean(data.enabled));
+        setUnavailableReason(null);
+      } catch {
+        setUnavailableReason(config.loadErrorFallback);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [
+      canManage,
+      config.endpoint,
+      config.loadErrorFallback,
+      config.unavailable404Message,
+      config.unavailable503Message,
+    ]
+  );
+
+  const toggle = async () => {
+    if (enabled === null || saving || loading) return;
+    const nextValue = !enabled;
+    setSaving(true);
+    setError(null);
+    setSuccess(null);
+
+    let failed = false;
+    try {
+      const res = await apiFetch(config.endpoint, {
+        method: 'PUT',
+        body: JSON.stringify({ enabled: nextValue }),
+      });
+
+      if (res.status === 404) {
+        failed = true;
+        setUnavailableReason(config.unavailable404Message);
+        setError(config.unavailable404Message);
+      } else if (res.status === 503) {
+        failed = true;
+        setUnavailableReason(config.unavailable503Message);
+        setError(config.unavailable503Message);
+      } else if (res.status === 403) {
+        failed = true;
+        setError('Нет доступа для изменения этой настройки');
+      } else if (!res.ok) {
+        failed = true;
+        setError(await extractApiError(res, `${config.saveErrorFallback} (${res.status})`));
+      } else {
+        const data: FeatureToggleResponse = await res.json();
+        const serverValue = typeof data?.enabled === 'boolean' ? data.enabled : nextValue;
+        setEnabled(serverValue);
+        setUnavailableReason(null);
+        setSuccess(serverValue ? 'Включено' : 'Отключено');
+        setTimeout(() => setSuccess(null), 3500);
+      }
+    } catch {
+      failed = true;
+      setError(config.saveErrorFallback);
+    } finally {
+      setSaving(false);
+    }
+
+    if (failed) {
+      await fetchState(true);
+    }
+  };
+
+  return {
+    enabled,
+    loading,
+    saving,
+    unavailableReason,
+    error,
+    success,
+    fetchState,
+    toggle,
+  };
+}
+
 export default function SettingsPage() {
   const { hasRole } = useAuth();
   const canManage = hasRole('manager', 'admin');
@@ -70,6 +193,22 @@ export default function SettingsPage() {
   const [deletingHoliday, setDeletingHoliday] = useState<string | null>(null);
   const [holidaysError, setHolidaysError] = useState<string | null>(null);
   const [holidaysSuccess, setHolidaysSuccess] = useState<string | null>(null);
+
+  const voiceBotToggle = useFeatureToggle(canManage, {
+    endpoint: '/api/settings/voice-bot',
+    unavailable503Message: 'Настройка недоступна: нет связи с Asterisk (503)',
+    unavailable404Message: 'Настройка недоступна: маршрут отсутствует (на ВМ ещё старая сборка)',
+    loadErrorFallback: 'Настройка голосового бота временно недоступна',
+    saveErrorFallback: 'Не удалось сохранить состояние голосового бота',
+  });
+
+  const callOutputsToggle = useFeatureToggle(canManage, {
+    endpoint: '/api/settings/call-outputs',
+    unavailable503Message: 'Настройка недоступна: сервис временно не отвечает (503)',
+    unavailable404Message: 'Настройка недоступна: маршрут отсутствует (на ВМ ещё старая сборка)',
+    loadErrorFallback: 'Настройка выжимок и Bitrix24 временно недоступна',
+    saveErrorFallback: 'Не удалось сохранить состояние выжимок и отправки в Bitrix24',
+  });
 
   // Загрузка настроек телефонии
   const fetchSettings = useCallback(async () => {
@@ -122,7 +261,9 @@ export default function SettingsPage() {
     if (!canManage) return;
     fetchSettings();
     fetchHolidays();
-  }, [canManage, fetchSettings, fetchHolidays]);
+    voiceBotToggle.fetchState();
+    callOutputsToggle.fetchState();
+  }, [canManage, fetchSettings, fetchHolidays, voiceBotToggle.fetchState, callOutputsToggle.fetchState]);
 
   // Переключение дня недели
   const toggleDay = (day: DayOfWeek) => {
@@ -270,7 +411,12 @@ export default function SettingsPage() {
   const handleRefreshAll = async () => {
     setManualRefreshing(true);
     try {
-      await Promise.all([fetchSettings(), fetchHolidays()]);
+      await Promise.all([
+        fetchSettings(),
+        fetchHolidays(),
+        voiceBotToggle.fetchState(),
+        callOutputsToggle.fetchState(),
+      ]);
     } finally {
       setTimeout(() => setManualRefreshing(false), 450);
     }
@@ -298,11 +444,149 @@ export default function SettingsPage() {
           onClick={handleRefreshAll}
           className="btn"
           title="Обновить настройки с сервера"
-          disabled={loading || loadingHolidays || manualRefreshing || savingSettings}
+          disabled={
+            loading ||
+            loadingHolidays ||
+            voiceBotToggle.loading ||
+            callOutputsToggle.loading ||
+            manualRefreshing ||
+            savingSettings
+          }
         >
-          <RefreshCw size={14} className={loading || loadingHolidays || manualRefreshing ? 'animate-spin' : ''} />
+          <RefreshCw
+            size={14}
+            className={
+              loading || loadingHolidays || voiceBotToggle.loading || callOutputsToggle.loading || manualRefreshing
+                ? 'animate-spin'
+                : ''
+            }
+          />
           {manualRefreshing ? 'Обновление...' : 'Обновить'}
         </button>
+      </div>
+
+      {/* Два переключателя управления сервисами (Ася и Выжимки/Bitrix24) */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 20, marginBottom: 24 }}>
+        {[
+          {
+            key: 'voice-bot',
+            title: 'Голосовой бот Ася',
+            icon: <Bot size={18} style={{ color: 'var(--primary)' }} />,
+            description:
+              'При отключении Ася пропускается для новых звонков: в рабочее время работает голосовое меню с маршрутизацией в отдел, вне рабочего — голосовое сообщение. Запись и расшифровка продолжают работать.',
+            state: voiceBotToggle,
+          },
+          {
+            key: 'call-outputs',
+            title: 'Выжимки и отправка в Bitrix24',
+            icon: <Send size={18} style={{ color: 'var(--primary)' }} />,
+            description:
+              'Единый переключатель формирования выжимок и доставки по звонкам в Bitrix24. Во время паузы продолжаются запись, расшифровка, Ася и чтение справочников; после включения накопившиеся задачи продолжат выполняться.',
+            state: callOutputsToggle,
+          },
+        ].map(({ key, title, icon, description, state }) => {
+          const isUnavailable = !!state.unavailableReason || state.enabled === null;
+          return (
+            <div key={key} className="card" style={{ margin: 0, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 12 }}>
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 10 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                    {icon}
+                    <h3 style={{ fontSize: 15, fontWeight: 600, color: 'var(--dark)' }}>{title}</h3>
+                  </div>
+
+                  {state.loading ? (
+                    <span className="badge badge-neutral" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <RefreshCw size={12} className="animate-spin" /> Загрузка...
+                    </span>
+                  ) : state.unavailableReason ? (
+                    <span className="badge badge-danger">Недоступно</span>
+                  ) : (
+                    <button
+                      type="button"
+                      className={`btn ${state.enabled ? 'btn-primary' : ''}`}
+                      disabled={isUnavailable || state.saving || state.loading}
+                      onClick={state.toggle}
+                      style={{ minWidth: 118, justifyContent: 'center', padding: '6px 14px', fontSize: 12 }}
+                    >
+                      {state.saving ? (
+                        <>
+                          <RefreshCw size={13} className="animate-spin" /> Сохранение...
+                        </>
+                      ) : state.enabled ? (
+                        'Включено'
+                      ) : (
+                        'Выключено'
+                      )}
+                    </button>
+                  )}
+                </div>
+
+                <p style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.5 }}>{description}</p>
+              </div>
+
+              {(state.unavailableReason || state.error || state.success) && (
+                <div>
+                  {state.unavailableReason && (
+                    <div
+                      style={{
+                        padding: '8px 12px',
+                        borderRadius: 8,
+                        background: 'rgba(239, 68, 68, 0.08)',
+                        border: '1px solid rgba(239, 68, 68, 0.25)',
+                        color: 'var(--miss)',
+                        fontSize: 12,
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                      }}
+                    >
+                      <AlertCircle size={14} style={{ flexShrink: 0 }} />
+                      <span>{state.unavailableReason}</span>
+                    </div>
+                  )}
+                  {state.error && state.error !== state.unavailableReason && (
+                    <div
+                      style={{
+                        marginTop: state.unavailableReason ? 6 : 0,
+                        padding: '8px 12px',
+                        borderRadius: 8,
+                        background: 'rgba(239, 68, 68, 0.08)',
+                        border: '1px solid rgba(239, 68, 68, 0.25)',
+                        color: 'var(--miss)',
+                        fontSize: 12,
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                      }}
+                    >
+                      <AlertCircle size={14} style={{ flexShrink: 0 }} />
+                      <span>{state.error}</span>
+                    </div>
+                  )}
+                  {state.success && !state.error && !state.unavailableReason && (
+                    <div
+                      style={{
+                        padding: '8px 12px',
+                        borderRadius: 8,
+                        background: 'rgba(34, 197, 94, 0.1)',
+                        border: '1px solid rgba(34, 197, 94, 0.3)',
+                        color: 'var(--out)',
+                        fontSize: 12,
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 6,
+                      }}
+                    >
+                      <CheckCircle2 size={14} style={{ flexShrink: 0 }} />
+                      <span>{state.success}</span>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })}
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 0.8fr', gap: 24 }}>

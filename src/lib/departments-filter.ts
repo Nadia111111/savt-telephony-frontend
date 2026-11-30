@@ -68,5 +68,5 @@ export function getEmployeeLabel(call: {
   employee_name?: string | null;
   employee_number?: string | null;
 }): string {
-  return call.employee_name ?? call.employee_number ?? '—';
+  return call.employee_name || call.employee_number || '—';
 }

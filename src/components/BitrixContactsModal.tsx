@@ -29,6 +29,19 @@ export function useCallContactsLookup() {
         });
         return;
       }
+      if (res.status === 502 || res.status === 503) {
+        const msg = await extractApiError(
+          res,
+          `Ошибка поиска или интеграция с Bitrix24 временно недоступна (${res.status})`
+        );
+        setModalState({
+          callId,
+          callerLabel,
+          items: [],
+          error: msg,
+        });
+        return;
+      }
       if (!res.ok) {
         const msg = await extractApiError(res, `Ошибка поиска в Bitrix24 (${res.status})`);
         setModalState({
@@ -130,7 +143,7 @@ export function BitrixContactsModal({
           </div>
         ) : state.items.length === 0 ? (
           <div style={{ padding: '20px 12px', textAlign: 'center', color: 'var(--muted)', fontSize: 13 }}>
-            Совпадений в Bitrix24 для этого номера не найдено.
+            Контакт по номеру не найден.
           </div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>

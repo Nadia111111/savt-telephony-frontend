@@ -1,5 +1,6 @@
 export type CallOutcome =
   | 'answered'
+  | 'bot_answered'
   | 'abandoned_menu'
   | 'abandoned_queue'
   | 'message_afterhours'
@@ -19,6 +20,7 @@ export type CallListItem = {
   caller_raw: string | null;
   sector: number | null;
   sector_name?: string | null;
+  sector_number?: number | null;
   sector_by_default?: boolean;
   outcome: CallOutcome | null;
   answered_by: string | null;
@@ -52,6 +54,27 @@ export type BitrixDelivery = {
   last_error: string | null;
 };
 
+export type BotEvent = {
+  id?: number;
+  received_at: string;
+  stage: string;
+  endpoint?: string | null;
+  http_status?: number | null;
+};
+
+export type ObjectLookupMatch = {
+  kind?: string | null;
+  project_number?: string | null;
+  cabinet_number?: string | null;
+  bitrix_deal_id?: number | string | null;
+};
+
+export type ObjectLookup = {
+  number?: string | null;
+  status: 'found' | 'ambiguous' | 'not_found' | string;
+  match?: ObjectLookupMatch | null;
+};
+
 export type CallDetail = CallListItem & {
   transcription_status:
     | 'pending'
@@ -60,11 +83,17 @@ export type CallDetail = CallListItem & {
     | 'completed'
     | 'failed'
     | null;
+  transcription_error?: string | null;
   transcript: string | null;
   summary_status: 'pending' | 'completed' | 'skipped' | 'failed' | null;
+  summary_error?: string | null;
   summary: CallSummary | null;
   bitrix_routing_status: 'pending' | 'resolved' | 'skipped' | 'failed' | null;
   bitrix_deliveries: BitrixDelivery[];
+  bot_started_at?: string | null;
+  bot_resolved?: boolean | null;
+  bot_events?: BotEvent[];
+  object_lookup?: ObjectLookup | null;
 };
 
 export type CallCounts = {
@@ -245,4 +274,8 @@ export type TelephonySettings = {
 
 export type HolidaysResponse = {
   dates: string[];
+};
+
+export type FeatureToggleResponse = {
+  enabled: boolean;
 };

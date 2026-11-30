@@ -449,7 +449,6 @@ export default function HistoryPage() {
                     const isCallerSelected = currentCall?.id === c.id;
                     const callerDisplay = c.caller || c.caller_raw || 'Не определён';
                     const employeeLabel = getEmployeeLabel(c);
-                    const sectorDisplay = c.sector_name || (c.sector ? `Сектор ${c.sector}` : '—');
                     const isIncoming = c.outcome === 'answered' && !c.initiated_by;
                     const isMissed =
                       c.outcome === 'abandoned_menu' ||
@@ -509,7 +508,22 @@ export default function HistoryPage() {
                             {employeeLabel}
                           </span>
                         </td>
-                        <td>{sectorDisplay}</td>
+                        <td>
+                          {c.sector_name ? (
+                            <>
+                              <span>{c.sector_name}</span>
+                              {(c.sector_number ?? c.sector) !== null && (
+                                <span style={{ fontSize: 11, color: 'var(--muted)', marginLeft: 4 }}>
+                                  (сектор {c.sector_number ?? c.sector})
+                                </span>
+                              )}
+                            </>
+                          ) : c.sector ? (
+                            `Сектор ${c.sector}`
+                          ) : (
+                            '—'
+                          )}
+                        </td>
                         <td>{formatTime(c.started_at)}</td>
                         <td>{formatDuration(c.wait_seconds)}</td>
                         <td style={{ textAlign: 'right' }}>
@@ -519,6 +533,11 @@ export default function HistoryPage() {
                             <span className="badge badge-danger">
                               {c.has_message ? 'голосовое' : 'до дозвона'}
                             </span>
+                          ) : c.outcome === 'bot_answered' ? (
+                            <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                              <span className="badge badge-neutral" style={{ fontSize: 11 }}>Принято Асей</span>
+                              <span>{formatDuration(c.talk_seconds)}</span>
+                            </div>
                           ) : (
                             formatDuration(c.talk_seconds)
                           )}

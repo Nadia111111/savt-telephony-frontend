@@ -30,6 +30,7 @@ export default function ContactsPageView() {
 
   const [searchInput, setSearchInput] = useState<string>('');
   const [debouncedQuery, setDebouncedQuery] = useState<string>('');
+  const [skipBotFilter, setSkipBotFilter] = useState<'all' | 'true' | 'false'>('all');
   const abortRef = useRef<AbortController | null>(null);
 
   const [loading, setLoading] = useState<boolean>(true);
@@ -69,6 +70,9 @@ export default function ContactsPageView() {
     if (debouncedQuery) {
       params.set('q', debouncedQuery);
     }
+    if (skipBotFilter !== 'all') {
+      params.set('skip_bot', skipBotFilter);
+    }
 
     try {
       const res = await apiFetch(`/api/contacts?${params.toString()}`, {
@@ -101,7 +105,7 @@ export default function ContactsPageView() {
         setLoading(false);
       }
     }
-  }, [canManage, offset, debouncedQuery]);
+  }, [canManage, offset, debouncedQuery, skipBotFilter]);
 
   useEffect(() => {
     fetchContacts();
@@ -137,6 +141,15 @@ export default function ContactsPageView() {
         return;
       }
 
+      if (res.status === 409) {
+        const msg = await extractApiError(
+          res,
+          `У контакта «${contact.name}» нет телефона — метку «Пропускать Асю» включить нельзя.`
+        );
+        setError(msg);
+        return;
+      }
+
       if (!res.ok) {
         const msg = await extractApiError(res, `Ошибка сохранения метки (${res.status})`);
         setError(msg);
@@ -154,7 +167,7 @@ export default function ContactsPageView() {
         setPendingAsteriskIds((prev) => ({ ...prev, [contact.id]: true }));
         setNotice({
           type: 'warning',
-          text: `Для «${contact.name}» метка сохранена, применение в Asterisk ожидается.`,
+          text: `Для «${contact.name}»: Метка сохранена, применяется на АТС.`,
         });
       } else {
         setPendingAsteriskIds((prev) => {
@@ -187,11 +200,44 @@ export default function ContactsPageView() {
             Справочник контактов Bitrix24
           </h1>
           <p style={{ fontSize: 12, color: 'var(--muted)', marginTop: 4 }}>
-            {syncedAt ? `Синхронизировано: ${formatDateTimeFull(syncedAt)}` : 'Управление правилом «Пропускать Асю» для контактов'}
+            {syncedAt
+              ? `Синхронизировано: ${formatDateTimeFull(syncedAt)} · синхронизация каждые 15 мин`
+              : 'Время синхронизации пока отсутствует · обновление из Bitrix24 каждые 15 мин'}
+            {' · '}метка действует на все номера контакта (в рабочее время абонент проходит голосовое меню)
           </p>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+          <div className="chips">
+            <div
+              className={`chip ${skipBotFilter === 'all' ? 'active' : ''}`}
+              onClick={() => {
+                setSkipBotFilter('all');
+                setOffset(0);
+              }}
+            >
+              Все
+            </div>
+            <div
+              className={`chip ${skipBotFilter === 'true' ? 'active' : ''}`}
+              onClick={() => {
+                setSkipBotFilter('true');
+                setOffset(0);
+              }}
+            >
+              Пропускают Асю
+            </div>
+            <div
+              className={`chip ${skipBotFilter === 'false' ? 'active' : ''}`}
+              onClick={() => {
+                setSkipBotFilter('false');
+                setOffset(0);
+              }}
+            >
+              Через Асю
+            </div>
+          </div>
+
           <div className="search" style={{ marginLeft: 0 }}>
             <input
               placeholder="Поиск по имени или номеру..."

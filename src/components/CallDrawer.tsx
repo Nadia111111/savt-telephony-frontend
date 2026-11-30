@@ -1,29 +1,136 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { CallDetail } from '@/types/telephony';
+import { CallDetail, FeatureToggleResponse } from '@/types/telephony';
 import { useAudioPlayer } from './AudioPlayerContext';
-import { formatDuration, formatDateTimeFull } from '@/lib/date-utils';
+import { useAuth } from './AuthContext';
+import { formatDuration, formatDateTimeFull, formatTime } from '@/lib/date-utils';
 import { getEmployeeLabel } from '@/lib/departments-filter';
 import { apiFetch, extractApiError } from '@/lib/api-client';
 import { BitrixContactsModal, useCallContactsLookup } from './BitrixContactsModal';
-import { X, Play, Volume2, Bot, MessageSquare, Send, RefreshCw, AlertCircle, CheckCircle2, Clock } from 'lucide-react';
+import {
+  X,
+  Play,
+  Volume2,
+  Bot,
+  MessageSquare,
+  Send,
+  RefreshCw,
+  AlertCircle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Search,
+} from 'lucide-react';
 
 interface CallDrawerProps {
   callId: number | null;
   onClose: () => void;
 }
 
+const KNOWN_BOT_STAGE_LABELS: Record<string, string> = {
+  started: 'Запуск',
+  transferred: 'Перевод на сотрудника',
+  timeout: 'Превышено время ожидания',
+  api_error: 'Ошибка запроса',
+};
+
+const OBJECT_STATUS_LABELS: Record<string, { label: string; badgeClass: string }> = {
+  found: { label: 'Найден объект', badgeClass: 'badge-success' },
+  ambiguous: { label: 'Несколько совпадений', badgeClass: 'badge-warning' },
+  not_found: { label: 'Совпадений нет', badgeClass: 'badge-neutral' },
+};
+
+function getOutcomeBadge(detail: CallDetail): { label: string; badgeClass: string } {
+  if (detail.ended_at === null) {
+    return { label: 'В процессе', badgeClass: 'badge-warning' };
+  }
+  switch (detail.outcome) {
+    case 'bot_answered':
+      return { label: 'Принято Асей', badgeClass: 'badge-success' };
+    case 'answered':
+      return { label: 'Принято', badgeClass: 'badge-success' };
+    case 'abandoned_menu':
+    case 'abandoned_queue':
+    case 'message_afterhours':
+    case 'message_queue_full':
+    case 'message_no_answer':
+      return { label: 'Пропущен', badgeClass: 'badge-danger' };
+    case 'blocked':
+      return { label: 'Заблокирован', badgeClass: 'badge-neutral' };
+    case 'outgoing_no_answer':
+    case 'outgoing_busy':
+    case 'outgoing_cancelled':
+    case 'outgoing_failed':
+      return { label: 'Исходящий', badgeClass: 'badge-neutral' };
+    default:
+      return { label: 'Завершён', badgeClass: 'badge-neutral' };
+  }
+}
+
+type ParsedTranscriptResult =
+  | { mode: 'dialogue'; lines: Array<{ id: number; time: string; speaker: string; text: string }> }
+  | { mode: 'plain'; text: string };
+
+function parseTranscriptContent(rawText: string): ParsedTranscriptResult {
+  const rawLines = rawText.split('\n').filter((line) => line.trim().length > 0);
+  const dialogueLines: Array<{ id: number; time: string; speaker: string; text: string }> = [];
+  let hasStructuredSpeaker = false;
+
+  rawLines.forEach((line, idx) => {
+    const withTime = line.match(/^\[(\d{2}:\d{2}(?::\d{2})?)\]\s*([^:\n]{1,40}?):\s*(.+)$/);
+    if (withTime) {
+      hasStructuredSpeaker = true;
+      dialogueLines.push({
+        id: idx,
+        time: `[${withTime[1]}]`,
+        speaker: withTime[2].trim(),
+        text: withTime[3],
+      });
+      return;
+    }
+
+    const noTime = line.match(/^(Клиент|Ася(?:\s*\/\s*АТС(?:\s*\/\s*сотрудник)?)?|Сотрудник|Оператор|АТС):\s*(.+)$/i);
+    if (noTime) {
+      hasStructuredSpeaker = true;
+      dialogueLines.push({
+        id: idx,
+        time: '',
+        speaker: noTime[1].trim(),
+        text: noTime[2],
+      });
+      return;
+    }
+
+    dialogueLines.push({
+      id: idx,
+      time: '',
+      speaker: '',
+      text: line,
+    });
+  });
+
+  if (!hasStructuredSpeaker) {
+    return { mode: 'plain', text: rawText };
+  }
+  return { mode: 'dialogue', lines: dialogueLines };
+}
+
 export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
   const [detail, setDetail] = useState<CallDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [botDiagnosticsOpen, setBotDiagnosticsOpen] = useState(false);
+  const [callOutputsEnabled, setCallOutputsEnabled] = useState<boolean | null>(null);
+
+  const { hasRole } = useAuth();
+  const canManage = hasRole('manager', 'admin');
   const { playCall } = useAudioPlayer();
   const { loadingCallId, modalState: contactsModalState, closeModal: closeContactsModal, lookupCallContacts } = useCallContactsLookup();
 
   const fetchCallDetail = async (id: number) => {
     try {
-      const res = await apiFetch(`/api/calls/${id}`);
+      const res = await apiFetch(`/api/calls/${id}`, { cache: 'no-store' });
       if (!res.ok) {
         if (res.status === 404) {
           throw new Error('Звонок не найден в базе');
@@ -44,6 +151,7 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
   };
 
   useEffect(() => {
+    setBotDiagnosticsOpen(false);
     if (!callId) {
       setDetail(null);
       setError(null);
@@ -53,11 +161,24 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
     setLoading(true);
     fetchCallDetail(callId).finally(() => setLoading(false));
 
-    // Поллинг каждые 7 секунд, если звонок еще обрабатывается ИИ
+    if (canManage) {
+      apiFetch('/api/settings/call-outputs', { cache: 'no-store' })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((data: FeatureToggleResponse | null) => {
+          if (data && typeof data.enabled === 'boolean') {
+            setCallOutputsEnabled(data.enabled);
+          }
+        })
+        .catch(() => {});
+    }
+
+    // Обновляем открытую карточку, пока звонок идёт или этапы обработки не завершились
     const interval = setInterval(async () => {
       const current = await fetchCallDetail(callId);
       if (
         current &&
+        current.ended_at !== null &&
+        current.transcription_status !== 'pending' &&
         current.transcription_status !== 'processing' &&
         current.transcription_status !== 'submitting' &&
         current.summary_status !== 'pending' &&
@@ -68,43 +189,21 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
     }, 7000);
 
     return () => clearInterval(interval);
-  }, [callId]);
+  }, [callId, canManage]);
 
   if (!callId) return null;
 
-  const parseTranscript = (rawText: string | null) => {
-    if (!rawText) return [];
-    return rawText.split('\n').filter((line) => line.trim().length > 0).map((line, idx) => {
-      // Пример формата: "[00:04] Клиент: Добрый день..."
-      const matchWithTime = line.match(/^(\[\d{2}:\d{2}\])\s*(Клиент|Сотрудник|Оператор)?:\s*(.+)$/i);
-      if (matchWithTime) {
-        return {
-          id: idx,
-          time: matchWithTime[1],
-          speaker: matchWithTime[2] || 'Клиент',
-          text: matchWithTime[3],
-        };
-      }
-      const matchNoTime = line.match(/^(Клиент|Сотрудник|Оператор):\s*(.+)$/i);
-      if (matchNoTime) {
-        return {
-          id: idx,
-          time: '',
-          speaker: matchNoTime[1],
-          text: matchNoTime[2],
-        };
-      }
-      return {
-        id: idx,
-        time: '',
-        speaker: 'Реплика',
-        text: line,
-      };
-    });
-  };
-
   const callerNumber = detail?.caller || detail?.caller_raw || 'Не определён';
   const startedAtFormatted = detail ? formatDateTimeFull(detail.started_at) : '';
+  const outcomeBadge = detail ? getOutcomeBadge(detail) : null;
+  const hasBotSection = Boolean(
+    detail &&
+      (detail.bot_started_at ||
+        (detail.bot_events && detail.bot_events.length > 0) ||
+        detail.object_lookup)
+  );
+  const botEvents = detail?.bot_events ? detail.bot_events.slice(0, 50) : [];
+  const parsedTranscript = detail?.transcript ? parseTranscriptContent(detail.transcript) : null;
 
   return (
     <>
@@ -194,8 +293,173 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
                     )}
                   </div>
                 </div>
+                {outcomeBadge && (
+                  <div>
+                    <div style={{ fontSize: 11, color: 'var(--muted)', textTransform: 'uppercase' }}>Результат</div>
+                    <div style={{ marginTop: 4, display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                      <span className={`badge ${outcomeBadge.badgeClass}`}>{outcomeBadge.label}</span>
+                      {detail.bot_resolved === true && (
+                        <span className="badge badge-success" style={{ fontSize: 11 }}>
+                          <CheckCircle2 size={11} style={{ marginRight: 4 }} /> Вопрос решён
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
+
+              {detail.bot_started_at && (
+                <div
+                  style={{
+                    marginTop: 14,
+                    paddingTop: 12,
+                    borderTop: '1px solid var(--border)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 8,
+                    flexWrap: 'wrap',
+                    fontSize: 13,
+                  }}
+                >
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, color: 'var(--dark)', fontWeight: 500 }}>
+                    <Bot size={15} style={{ color: 'var(--primary)' }} /> Ася участвовала в звонке
+                  </span>
+                  <span style={{ fontSize: 12, color: 'var(--muted)' }}>
+                    {formatTime(detail.bot_started_at)}
+                  </span>
+                </div>
+              )}
             </div>
+
+            {/* Найденный объект и Диагностика Аси */}
+            {hasBotSection && (
+              <div className="detail-section">
+                {detail.object_lookup && (
+                  <div className="card" style={{ margin: '0 0 12px', padding: '14px 16px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, fontWeight: 600, color: 'var(--dark)' }}>
+                        <Search size={14} style={{ color: 'var(--primary)' }} />
+                        Поиск объекта по номеру: {detail.object_lookup.number || '—'}
+                      </span>
+                      {(() => {
+                        const info = OBJECT_STATUS_LABELS[detail.object_lookup.status];
+                        return (
+                          <span className={`badge ${info ? info.badgeClass : 'badge-neutral'}`}>
+                            {info ? info.label : detail.object_lookup.status}
+                          </span>
+                        );
+                      })()}
+                    </div>
+
+                    {detail.object_lookup.match && (
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8, fontSize: 12, marginTop: 8 }}>
+                        {detail.object_lookup.match.kind && (
+                          <div>
+                            <span style={{ color: 'var(--muted)' }}>Тип: </span>
+                            <b style={{ color: 'var(--dark)' }}>{detail.object_lookup.match.kind}</b>
+                          </div>
+                        )}
+                        {detail.object_lookup.match.project_number && (
+                          <div>
+                            <span style={{ color: 'var(--muted)' }}>Проект: </span>
+                            <b style={{ color: 'var(--dark)' }}>{detail.object_lookup.match.project_number}</b>
+                          </div>
+                        )}
+                        {detail.object_lookup.match.cabinet_number && (
+                          <div>
+                            <span style={{ color: 'var(--muted)' }}>Шкаф: </span>
+                            <b style={{ color: 'var(--dark)' }}>{detail.object_lookup.match.cabinet_number}</b>
+                          </div>
+                        )}
+                        {detail.object_lookup.match.bitrix_deal_id !== undefined &&
+                          detail.object_lookup.match.bitrix_deal_id !== null && (
+                            <div>
+                              <span style={{ color: 'var(--muted)' }}>Сделка Bitrix24: </span>
+                              <b style={{ color: 'var(--dark)' }}>#{detail.object_lookup.match.bitrix_deal_id}</b>
+                            </div>
+                          )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => setBotDiagnosticsOpen((prev) => !prev)}
+                    style={{ width: '100%', justifyContent: 'space-between', padding: '10px 14px' }}
+                  >
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontWeight: 500 }}>
+                      <Bot size={16} /> Диагностика Аси ({botEvents.length})
+                    </span>
+                    {botDiagnosticsOpen ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+                  </button>
+
+                  {botDiagnosticsOpen && (
+                    <div className="summary-card" style={{ marginTop: 8 }}>
+                      {botEvents.length === 0 ? (
+                        <span style={{ color: 'var(--muted)', fontSize: 12 }}>
+                          Сохранённых событий бота для этого звонка нет.
+                        </span>
+                      ) : (
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                          {botEvents.map((ev, idx) => {
+                            const stageLabel = KNOWN_BOT_STAGE_LABELS[ev.stage];
+                            return (
+                              <div
+                                key={ev.id ?? idx}
+                                style={{
+                                  display: 'flex',
+                                  justifyContent: 'space-between',
+                                  alignItems: 'flex-start',
+                                  gap: 10,
+                                  fontSize: 12,
+                                  paddingBottom: idx < botEvents.length - 1 ? 8 : 0,
+                                  borderBottom: idx < botEvents.length - 1 ? '1px solid var(--border)' : 'none',
+                                }}
+                              >
+                                <div style={{ minWidth: 0 }}>
+                                  <div style={{ color: 'var(--dark)', fontWeight: 500 }}>
+                                    {stageLabel || ev.stage}
+                                    {stageLabel && (
+                                      <span style={{ color: 'var(--muted)', fontWeight: 400, marginLeft: 6 }}>
+                                        ({ev.stage})
+                                      </span>
+                                    )}
+                                  </div>
+                                  {ev.endpoint && (
+                                    <div style={{ color: 'var(--muted)', fontSize: 11, wordBreak: 'break-all' }}>
+                                      {ev.endpoint}
+                                    </div>
+                                  )}
+                                </div>
+                                <div style={{ textAlign: 'right', flexShrink: 0, display: 'flex', alignItems: 'center', gap: 6 }}>
+                                  {ev.http_status !== undefined && ev.http_status !== null && (
+                                    <span
+                                      className={`badge ${
+                                        ev.http_status >= 400 ? 'badge-danger' : 'badge-neutral'
+                                      }`}
+                                      style={{ fontSize: 11 }}
+                                    >
+                                      HTTP {ev.http_status}
+                                    </span>
+                                  )}
+                                  <span style={{ color: 'var(--muted)', fontVariantNumeric: 'tabular-nums' }}>
+                                    {formatTime(ev.received_at)}
+                                  </span>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* Дорожки аудиозаписи */}
             <div className="detail-section">
@@ -222,7 +486,7 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
                     className="btn"
                     onClick={() => playCall(detail, 'staff')}
                   >
-                    <Play size={14} /> Дорожка сотрудника
+                    <Play size={14} /> Ася / АТС / сотрудник
                   </button>
                 )}
                 {detail.has_message && (
@@ -241,12 +505,16 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
               </div>
             </div>
 
-            {/* ИИ Выжимка (YandexGPT) */}
+            {/* Выжимка */}
             <div className="detail-section">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <h3><Bot size={18} /> Выжимка разговора (YandexGPT)</h3>
+                <h3><Bot size={18} /> Выжимка</h3>
                 {detail.summary_status === 'completed' && <span className="badge badge-success">Готово</span>}
-                {detail.summary_status === 'pending' && <span className="badge badge-warning">Обработка...</span>}
+                {detail.summary_status === 'pending' && (
+                  <span className="badge badge-warning">
+                    {canManage && callOutputsEnabled === false ? 'Приостановлено' : 'Обработка...'}
+                  </span>
+                )}
                 {detail.summary_status === 'skipped' && <span className="badge badge-neutral">Пропущено</span>}
                 {detail.summary_status === 'failed' && <span className="badge badge-danger">Ошибка</span>}
               </div>
@@ -290,46 +558,84 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
                   )}
                 </div>
               ) : (
-                <div className="summary-card" style={{ color: 'var(--muted)' }}>
-                  {detail.summary_status === 'pending'
-                    ? 'Нейросеть составляет выжимку разговора...'
+                <div
+                  className="summary-card"
+                  style={{ color: detail.summary_status === 'failed' && detail.summary_error ? 'var(--miss)' : 'var(--muted)' }}
+                >
+                  {detail.summary_status === 'failed'
+                    ? detail.summary_error || 'Не удалось сформировать выжимку.'
+                    : detail.summary_status === 'pending'
+                    ? canManage && callOutputsEnabled === false
+                      ? 'Формирование выжимок приостановлено в настройках.'
+                      : 'Выжимка формируется...'
+                    : detail.summary_status === 'skipped'
+                    ? 'Формирование выжимки для этого звонка пропущено.'
                     : 'Выжимка не формировалась для этого звонка.'}
                 </div>
               )}
             </div>
 
-            {/* Расшифровка (Yandex SpeechKit) */}
+            {/* Расшифровка */}
             <div className="detail-section">
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <h3><MessageSquare size={18} /> Расшифровка диалога (SpeechKit)</h3>
-                {detail.transcription_status === 'completed' && <span className="badge badge-success">Распознано</span>}
-                {detail.transcription_status === 'processing' && <span className="badge badge-warning">Распознаётся...</span>}
+                <h3><MessageSquare size={18} /> Расшифровка</h3>
+                {detail.transcription_status === 'completed' &&
+                  (detail.transcript && detail.transcript.trim() ? (
+                    <span className="badge badge-success">Распознано</span>
+                  ) : (
+                    <span className="badge badge-neutral">Речь не распознана</span>
+                  ))}
+                {(detail.transcription_status === 'pending' ||
+                  detail.transcription_status === 'submitting' ||
+                  detail.transcription_status === 'processing') && (
+                  <span className="badge badge-warning">Расшифровка в обработке</span>
+                )}
                 {detail.transcription_status === 'failed' && <span className="badge badge-danger">Ошибка</span>}
               </div>
 
-              {detail.transcript ? (
-                <div className="chat-transcript">
-                  {parseTranscript(detail.transcript).map((line) => {
-                    const isClient = line.speaker.toLowerCase().includes('клиент');
-                    return (
-                      <div
-                        key={line.id}
-                        className={`chat-bubble ${isClient ? 'client' : 'staff'}`}
-                      >
-                        <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--muted)', marginBottom: 2 }}>
-                          {line.time && <span className="chat-time">{line.time}</span>}
-                          {line.speaker}
-                        </div>
-                        <div>{line.text}</div>
-                      </div>
-                    );
-                  })}
+              {detail.transcription_status === 'failed' ? (
+                <div className="summary-card" style={{ color: 'var(--miss)' }}>
+                  {detail.transcription_error || 'Ошибка расшифровки аудиозаписи.'}
                 </div>
+              ) : detail.transcription_status === 'pending' ||
+                detail.transcription_status === 'submitting' ||
+                detail.transcription_status === 'processing' ? (
+                <div className="summary-card" style={{ color: 'var(--muted)' }}>
+                  Расшифровка в обработке...
+                </div>
+              ) : detail.transcription_status === 'completed' && (!detail.transcript || !detail.transcript.trim()) ? (
+                <div className="summary-card" style={{ color: 'var(--muted)' }}>
+                  Речь не распознана.
+                </div>
+              ) : parsedTranscript ? (
+                parsedTranscript.mode === 'plain' ? (
+                  <div className="summary-card" style={{ whiteSpace: 'pre-wrap', lineHeight: 1.55 }}>
+                    {parsedTranscript.text}
+                  </div>
+                ) : (
+                  <div className="chat-transcript">
+                    {parsedTranscript.lines.map((line) => {
+                      const isClient = line.speaker.toLowerCase().includes('клиент');
+                      return (
+                        <div
+                          key={line.id}
+                          className={`chat-bubble ${isClient ? 'client' : 'staff'}`}
+                        >
+                          {(line.time || line.speaker) && (
+                            <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--muted)', marginBottom: 2 }}>
+                              {line.time && <span className="chat-time">{line.time} </span>}
+                              {line.speaker}
+                            </div>
+                          )}
+                          <div>{line.text}</div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )
               ) : (
                 <div className="summary-card" style={{ color: 'var(--muted)' }}>
-                  {detail.transcription_status === 'processing' || detail.transcription_status === 'submitting'
-                    ? 'Аудиозапись передана в Yandex SpeechKit для распознавания...'
-                    : 'Текст диалога отсутствует.'}
+                  Статус обработки пока отсутствует.
                 </div>
               )}
             </div>
@@ -371,7 +677,7 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
                         {del.status === 'sent' && <span className="badge badge-success">Отправлено</span>}
                         {del.status === 'sending' && <span className="badge badge-warning">Отправка</span>}
                         {del.status === 'pending' && <span className="badge badge-neutral">В очереди</span>}
-                        {del.status === 'uncertain' && <span className="badge badge-warning">Не подтверждена</span>}
+                        {del.status === 'uncertain' && <span className="badge badge-warning">Доставка не подтверждена</span>}
                         {del.status === 'failed' && <span className="badge badge-danger">Ошибка</span>}
                       </div>
                     </div>
