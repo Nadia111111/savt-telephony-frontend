@@ -1,8 +1,9 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { CallListItem, CallCounts, ActiveTab } from '@/types/telephony';
-import { getMinskDateRange, formatDayHeader, formatTime, formatDuration } from '@/lib/date-utils';
+import { CallListItem, CallCounts, ActiveTab, PeriodId } from '@/types/telephony';
+import { formatDayHeader, formatTime, formatDuration } from '@/lib/date-utils';
+import { useStatisticsPeriods } from '@/lib/periods';
 import { useDepartmentFilterOptions, getEmployeeLabel } from '@/lib/departments-filter';
 import { apiFetch, extractApiError } from '@/lib/api-client';
 import { useAudioPlayer } from '@/components/AudioPlayerContext';
@@ -121,13 +122,23 @@ const MOCK_CALLS: CallListItem[] = [
 export default function HistoryPage() {
   const [typeTab, setTypeTab] = useState<'all' | ActiveTab>('all');
   const [voicemailFilter, setVoicemailFilter] = useState<'all' | 'true' | 'false'>('all');
-  const [period, setPeriod] = useState<'month' | 'prev_week' | 'week' | 'prev_month' | 'all'>('month');
+  const {
+    periodOptions,
+    selectedPeriodId,
+    setSelectedPeriodId,
+    selectedPeriod,
+    refreshPeriods,
+  } = useStatisticsPeriods();
   const [sector, setSector] = useState<string>('');
   const [searchCaller, setSearchCaller] = useState<string>('');
   const [debouncedCaller, setDebouncedCaller] = useState<string>('');
   const [pageOffset, setPageOffset] = useState<number>(0);
   const pageSize = 50;
   const abortRef = useRef<AbortController | null>(null);
+  const prevDatesRef = useRef<{ from: string; to: string }>({
+    from: selectedPeriod.date_from,
+    to: selectedPeriod.date_to,
+  });
 
   const { departmentOptions, departmentsUnavailable } = useDepartmentFilterOptions();
 
@@ -138,6 +149,19 @@ export default function HistoryPage() {
     }, 300);
     return () => clearTimeout(timer);
   }, [searchCaller]);
+
+  useEffect(() => {
+    if (
+      prevDatesRef.current.from !== selectedPeriod.date_from ||
+      prevDatesRef.current.to !== selectedPeriod.date_to
+    ) {
+      prevDatesRef.current = {
+        from: selectedPeriod.date_from,
+        to: selectedPeriod.date_to,
+      };
+      setPageOffset(0);
+    }
+  }, [selectedPeriod.date_from, selectedPeriod.date_to]);
 
   useEffect(() => {
     return () => abortRef.current?.abort();
@@ -153,15 +177,12 @@ export default function HistoryPage() {
     missed_without_voicemail: 54,
   });
   const [loading, setLoading] = useState<boolean>(true);
+  const [manualRefreshing, setManualRefreshing] = useState<boolean>(false);
   const [backendError, setBackendError] = useState<string | null>(null);
   const [selectedCallId, setSelectedCallId] = useState<number | null>(null);
 
   const { playCall, currentCall } = useAudioPlayer();
   const { loadingCallId, modalState: contactsModalState, closeModal: closeContactsModal, lookupCallContacts } = useCallContactsLookup();
-
-  const currentRange = useMemo(() => {
-    return getMinskDateRange(period);
-  }, [period]);
 
   const fetchCalls = useCallback(async () => {
     abortRef.current?.abort();
@@ -182,8 +203,8 @@ export default function HistoryPage() {
       }
     }
 
-    if (currentRange.dateFrom) params.set('date_from', currentRange.dateFrom);
-    if (currentRange.dateTo) params.set('date_to', currentRange.dateTo);
+    if (selectedPeriod.date_from) params.set('date_from', selectedPeriod.date_from);
+    if (selectedPeriod.date_to) params.set('date_to', selectedPeriod.date_to);
 
     if (sector) {
       params.set('sector', sector);
@@ -198,6 +219,7 @@ export default function HistoryPage() {
     try {
       const res = await apiFetch(`/api/calls?${params.toString()}`, {
         signal: controller.signal,
+        cache: 'no-store',
       });
       if (res.status === 403) {
         setBackendError('Нет доступа к журналу звонков');
@@ -212,16 +234,17 @@ export default function HistoryPage() {
       setCalls(data.items || []);
       setTotal(data.total || 0);
 
-      // Загрузка счётчиков
+      // Загрузка счётчиков с теми же границами и фильтрами
       const countsParams = new URLSearchParams();
-      if (currentRange.dateFrom) countsParams.set('date_from', currentRange.dateFrom);
-      if (currentRange.dateTo) countsParams.set('date_to', currentRange.dateTo);
+      if (selectedPeriod.date_from) countsParams.set('date_from', selectedPeriod.date_from);
+      if (selectedPeriod.date_to) countsParams.set('date_to', selectedPeriod.date_to);
       if (sector) countsParams.set('sector', sector);
       if (debouncedCaller) countsParams.set('caller', debouncedCaller);
       else countsParams.delete('caller');
 
       const countsRes = await apiFetch(`/api/calls/counts?${countsParams.toString()}`, {
         signal: controller.signal,
+        cache: 'no-store',
       });
       if (countsRes.ok) {
         const countsData = await countsRes.json();
@@ -238,14 +261,14 @@ export default function HistoryPage() {
         setLoading(false);
       }
     }
-  }, [typeTab, voicemailFilter, currentRange, sector, debouncedCaller, pageOffset]);
+  }, [typeTab, voicemailFilter, selectedPeriod.date_from, selectedPeriod.date_to, sector, debouncedCaller, pageOffset]);
 
   useEffect(() => {
     fetchCalls();
   }, [fetchCalls]);
 
   const handleResetFilters = () => {
-    setPeriod('week');
+    setSelectedPeriodId('current_month');
     setTypeTab('all');
     setVoicemailFilter('all');
     setSector('');
@@ -271,13 +294,30 @@ export default function HistoryPage() {
 
   return (
     <div>
-      {/* Верхний заголовок-таб */}
-      <div className="tabs">
+      {/* Верхний заголовок-таб и кнопка обновления */}
+      <div className="tabs" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
         <button
           className="tab active"
           onClick={() => setPageOffset(0)}
         >
           Внешние звонки
+        </button>
+        <button
+          type="button"
+          className="btn"
+          style={{ marginBottom: 8 }}
+          disabled={loading || manualRefreshing}
+          onClick={async () => {
+            setManualRefreshing(true);
+            try {
+              await Promise.all([refreshPeriods(), fetchCalls()]);
+            } finally {
+              setTimeout(() => setManualRefreshing(false), 450);
+            }
+          }}
+        >
+          <RefreshCw size={14} className={loading || manualRefreshing ? 'animate-spin' : ''} />{' '}
+          {manualRefreshing ? 'Обновление...' : 'Обновить'}
         </button>
       </div>
 
@@ -298,17 +338,17 @@ export default function HistoryPage() {
             <label>Период</label>
             <select
               className="select"
-              value={period}
+              value={selectedPeriodId}
               onChange={(e) => {
-                setPeriod(e.target.value as any);
+                setSelectedPeriodId(e.target.value as PeriodId);
                 setPageOffset(0);
               }}
             >
-              <option value="month">Текущий месяц (Ноябрь)</option>
-              <option value="prev_week">Прошлая неделя (16–22 ноября)</option>
-              <option value="week">Текущая неделя (23–29 ноября)</option>
-              <option value="prev_month">Прошлый месяц (Октябрь)</option>
-              <option value="all">За всё время (2026 год)</option>
+              {periodOptions.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.label}
+                </option>
+              ))}
             </select>
           </div>
 

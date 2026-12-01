@@ -7,10 +7,13 @@ import {
   StatisticsCallsResponse,
   CallerStatsItem,
   CallerStatsResponse,
+  PeriodId,
 } from '@/types/telephony';
-import { getMinskDateRange, formatDateTimeFull } from '@/lib/date-utils';
+import { formatDateTimeFull } from '@/lib/date-utils';
+import { useStatisticsPeriods } from '@/lib/periods';
 import { useDepartmentFilterOptions } from '@/lib/departments-filter';
 import { apiFetch, extractApiError } from '@/lib/api-client';
+import { BitrixContactsModal, useCallContactsLookup } from '@/components/BitrixContactsModal';
 import {
   Users,
   AlertCircle,
@@ -91,7 +94,7 @@ function buildFilledBuckets(
   dateFrom: string,
   dateTo: string,
   groupBy: 'day' | 'week' | 'month',
-  periodPreset: 'month' | 'prev_week' | 'week' | 'prev_month' | 'all'
+  periodPreset: PeriodId
 ): StatisticsBucket[] {
   const map = new Map<string, StatisticsBucket>();
   for (const b of buckets) {
@@ -104,7 +107,7 @@ function buildFilledBuckets(
   let endYMD = toMinskYMD(dateTo);
 
   // Для годового периода в разрезе дней ограничиваем пустой диапазон вокруг фактических данных (чтобы не рисовать 365 пустых столбцов)
-  if (periodPreset === 'all' && groupBy === 'day') {
+  if (periodPreset === 'current_year' && groupBy === 'day') {
     if (buckets.length === 0) return [];
     const sortedYMDs = buckets.map((b) => toMinskYMD(b.bucket_start)).sort();
     const first = parseYMD(sortedYMDs[0]);
@@ -173,14 +176,25 @@ export default function StatisticsPage() {
   // Две вкладки по спецификации бэкендера: "Количество звонков" и "По номерам клиентов"
   const [tab, setTab] = useState<'calls' | 'callers'>('calls');
 
-  // Общие фильтры. По умолчанию ставим "month" (Текущий месяц), чтобы звонки отображались сразу!
-  const [periodPreset, setPeriodPreset] = useState<'month' | 'prev_week' | 'week' | 'prev_month' | 'all'>('month');
+  // Общие фильтры и единый справочник периодов
+  const {
+    periodOptions,
+    selectedPeriodId,
+    setSelectedPeriodId,
+    selectedPeriod,
+    refreshPeriods,
+  } = useStatisticsPeriods();
   const [sector, setSector] = useState<string>('');
   const [searchCaller, setSearchCaller] = useState<string>('');
   const [debouncedCaller, setDebouncedCaller] = useState<string>('');
   const abortRef = useRef<AbortController | null>(null);
+  const prevDatesRef = useRef<{ from: string; to: string }>({
+    from: selectedPeriod.date_from,
+    to: selectedPeriod.date_to,
+  });
 
   const { departmentOptions, departmentsUnavailable } = useDepartmentFilterOptions();
+  const { loadingPhone, modalState: contactsModalState, closeModal: closeContactsModal, lookupPhoneContacts } = useCallContactsLookup();
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -189,6 +203,19 @@ export default function StatisticsPage() {
     }, 300);
     return () => clearTimeout(timer);
   }, [searchCaller]);
+
+  useEffect(() => {
+    if (
+      prevDatesRef.current.from !== selectedPeriod.date_from ||
+      prevDatesRef.current.to !== selectedPeriod.date_to
+    ) {
+      prevDatesRef.current = {
+        from: selectedPeriod.date_from,
+        to: selectedPeriod.date_to,
+      };
+      setCallersOffset(0);
+    }
+  }, [selectedPeriod.date_from, selectedPeriod.date_to]);
 
   useEffect(() => {
     return () => abortRef.current?.abort();
@@ -219,11 +246,6 @@ export default function StatisticsPage() {
   const [hoveredBucketIdx, setHoveredBucketIdx] = useState<number | null>(null);
   const [hoveredSlice, setHoveredSlice] = useState<SliceKey | 'all' | null>(null);
 
-  // Вычисление диапазона в ISO 8601 с часовым поясом (+03:00)
-  const dateRange = useMemo(() => {
-    return getMinskDateRange(periodPreset);
-  }, [periodPreset]);
-
   // Загрузка статистики количества звонков
   const fetchCallsStats = useCallback(async () => {
     abortRef.current?.abort();
@@ -234,8 +256,8 @@ export default function StatisticsPage() {
     setBackendError(null);
 
     const params = new URLSearchParams();
-    params.set('date_from', dateRange.dateFrom);
-    params.set('date_to', dateRange.dateTo);
+    params.set('date_from', selectedPeriod.date_from);
+    params.set('date_to', selectedPeriod.date_to);
     params.set('group_by', groupBy);
     if (sector) {
       params.set('sector', sector);
@@ -271,7 +293,7 @@ export default function StatisticsPage() {
         setLoading(false);
       }
     }
-  }, [dateRange, groupBy, sector, debouncedCaller]);
+  }, [selectedPeriod.date_from, selectedPeriod.date_to, groupBy, sector, debouncedCaller]);
 
   // Загрузка статистики по номерам клиентов
   const fetchCallersStats = useCallback(async () => {
@@ -285,8 +307,8 @@ export default function StatisticsPage() {
     const params = new URLSearchParams();
     params.set('limit', callersLimit.toString());
     params.set('offset', callersOffset.toString());
-    params.set('date_from', dateRange.dateFrom);
-    params.set('date_to', dateRange.dateTo);
+    params.set('date_from', selectedPeriod.date_from);
+    params.set('date_to', selectedPeriod.date_to);
     if (sector) {
       params.set('sector', sector);
     }
@@ -321,7 +343,7 @@ export default function StatisticsPage() {
         setLoading(false);
       }
     }
-  }, [dateRange, sector, debouncedCaller, callersOffset]);
+  }, [selectedPeriod.date_from, selectedPeriod.date_to, sector, debouncedCaller, callersOffset]);
 
   useEffect(() => {
     if (tab === 'calls') {
@@ -331,8 +353,8 @@ export default function StatisticsPage() {
     }
   }, [tab, fetchCallsStats, fetchCallersStats]);
 
-  const handlePeriodChange = (val: 'month' | 'prev_week' | 'week' | 'prev_month' | 'all') => {
-    setPeriodPreset(val);
+  const handlePeriodChange = (val: PeriodId) => {
+    setSelectedPeriodId(val);
     setCallersOffset(0);
   };
 
@@ -345,12 +367,12 @@ export default function StatisticsPage() {
   const filledBuckets = useMemo(() => {
     return buildFilledBuckets(
       callsData.buckets,
-      dateRange.dateFrom,
-      dateRange.dateTo,
+      selectedPeriod.date_from,
+      selectedPeriod.date_to,
       groupBy,
-      periodPreset
+      selectedPeriodId
     );
-  }, [callsData.buckets, dateRange.dateFrom, dateRange.dateTo, groupBy, periodPreset]);
+  }, [callsData.buckets, selectedPeriod.date_from, selectedPeriod.date_to, groupBy, selectedPeriodId]);
 
   // Масштаб оси Y кратный 4, чтобы все 5 делений были целыми числами
   const maxBucketValue = useMemo(() => {
@@ -452,14 +474,14 @@ export default function StatisticsPage() {
             <label>Период</label>
             <select
               className="select"
-              value={periodPreset}
-              onChange={(e) => handlePeriodChange(e.target.value as any)}
+              value={selectedPeriodId}
+              onChange={(e) => handlePeriodChange(e.target.value as PeriodId)}
             >
-              <option value="month">Текущий месяц (Ноябрь)</option>
-              <option value="prev_week">Прошлая неделя (16–22 ноября)</option>
-              <option value="week">Текущая неделя (23–29 ноября)</option>
-              <option value="prev_month">Прошлый месяц (Октябрь)</option>
-              <option value="all">За всё время (2026 год)</option>
+              {periodOptions.map((opt) => (
+                <option key={opt.id} value={opt.id}>
+                  {opt.label}
+                </option>
+              ))}
             </select>
           </div>
 
@@ -536,7 +558,10 @@ export default function StatisticsPage() {
               onClick={async () => {
                 setManualRefreshing(true);
                 try {
-                  await (tab === 'calls' ? fetchCallsStats() : fetchCallersStats());
+                  await Promise.all([
+                    refreshPeriods(),
+                    tab === 'calls' ? fetchCallsStats() : fetchCallersStats(),
+                  ]);
                 } finally {
                   setTimeout(() => setManualRefreshing(false), 450);
                 }
@@ -883,7 +908,32 @@ export default function StatisticsPage() {
                     <td>
                       <div className="cell-icon">
                         <Users size={16} style={{ color: 'var(--primary)' }} />
-                        <b style={{ color: 'var(--dark)' }}>{c.caller || 'Не определён'}</b>
+                        {c.caller ? (
+                          <button
+                            type="button"
+                            className="link"
+                            style={{
+                              background: 'none',
+                              border: 'none',
+                              padding: 0,
+                              font: 'inherit',
+                              fontWeight: 600,
+                              cursor: loadingPhone === c.caller ? 'wait' : 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 6,
+                              textAlign: 'left',
+                            }}
+                            disabled={loadingPhone === c.caller}
+                            title="Найти контакт в Битрикс24"
+                            onClick={() => lookupPhoneContacts(c.caller)}
+                          >
+                            <span>{c.caller}</span>
+                            {loadingPhone === c.caller && <RefreshCw size={13} className="animate-spin" />}
+                          </button>
+                        ) : (
+                          <b style={{ color: 'var(--dark)' }}>Не определён</b>
+                        )}
                       </div>
                     </td>
                     <td>
@@ -937,6 +987,12 @@ export default function StatisticsPage() {
           )}
         </div>
       )}
+
+      {/* Карточки контактов Битрикс24 */}
+      <BitrixContactsModal
+        state={contactsModalState}
+        onClose={closeContactsModal}
+      />
     </div>
   );
 }

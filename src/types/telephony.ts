@@ -279,3 +279,21 @@ export type HolidaysResponse = {
 export type FeatureToggleResponse = {
   enabled: boolean;
 };
+
+export type PeriodId =
+  | 'current_month'
+  | 'previous_month'
+  | 'current_week'
+  | 'previous_week'
+  | 'current_year';
+
+export type PeriodItem = {
+  id: PeriodId;
+  date_from: string;
+  date_to: string;
+};
+
+export type PeriodsResponse = {
+  timezone: string;
+  items: PeriodItem[];
+};

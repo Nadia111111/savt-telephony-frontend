@@ -6,7 +6,7 @@ import { apiFetch, extractApiError } from '@/lib/api-client';
 import { ExternalLink, X, Users, AlertCircle } from 'lucide-react';
 
 export type CallContactsModalState = {
-  callId: number;
+  callId?: number;
   callerLabel: string;
   items: CallContactMatch[];
   error?: string | null;
@@ -14,76 +14,120 @@ export type CallContactsModalState = {
 
 export function useCallContactsLookup() {
   const [loadingCallId, setLoadingCallId] = useState<number | null>(null);
+  const [loadingPhone, setLoadingPhone] = useState<string | null>(null);
   const [modalState, setModalState] = useState<CallContactsModalState>(null);
 
-  const lookupCallContacts = useCallback(async (callId: number, callerLabel: string) => {
-    setLoadingCallId(callId);
-    try {
-      const res = await apiFetch(`/api/calls/${callId}/contacts`, { cache: 'no-store' });
-      if (res.status === 403) {
-        setModalState({
-          callId,
-          callerLabel,
-          items: [],
-          error: 'Нет доступа к поиску контактов в Bitrix24',
-        });
-        return;
-      }
-      if (res.status === 502 || res.status === 503) {
-        const msg = await extractApiError(
-          res,
-          `Ошибка поиска или интеграция с Bitrix24 временно недоступна (${res.status})`
-        );
-        setModalState({
-          callId,
-          callerLabel,
-          items: [],
-          error: msg,
-        });
-        return;
-      }
-      if (!res.ok) {
-        const msg = await extractApiError(res, `Ошибка поиска в Bitrix24 (${res.status})`);
-        setModalState({
-          callId,
-          callerLabel,
-          items: [],
-          error: msg,
-        });
-        return;
-      }
+  const performLookup = useCallback(
+    async (
+      endpoint: string,
+      opts: { callId?: number; callerLabel: string; phoneKey?: string }
+    ) => {
+      if (opts.callId !== undefined) setLoadingCallId(opts.callId);
+      if (opts.phoneKey !== undefined) setLoadingPhone(opts.phoneKey);
 
-      const data: CallContactsResponse = await res.json();
-      const items = Array.isArray(data?.items) ? data.items : [];
-
-      if (items.length === 1 && items[0]?.url) {
-        const opened = window.open(items[0].url, '_blank', 'noopener,noreferrer');
-        if (opened) {
+      try {
+        const res = await apiFetch(endpoint, { cache: 'no-store' });
+        if (res.status === 403) {
+          setModalState({
+            callId: opts.callId,
+            callerLabel: opts.callerLabel,
+            items: [],
+            error: 'Нет доступа к поиску контактов в Битрикс24',
+          });
           return;
         }
-        // Fallback modal if browser blocks async popup
-        setModalState({ callId, callerLabel, items });
-        return;
-      }
+        if (res.status === 502 || res.status === 503) {
+          const msg = await extractApiError(
+            res,
+            `Поиск в Битрикс24 временно недоступен (${res.status})`
+          );
+          setModalState({
+            callId: opts.callId,
+            callerLabel: opts.callerLabel,
+            items: [],
+            error: msg,
+          });
+          return;
+        }
+        if (!res.ok) {
+          const msg = await extractApiError(res, `Ошибка поиска в Битрикс24 (${res.status})`);
+          setModalState({
+            callId: opts.callId,
+            callerLabel: opts.callerLabel,
+            items: [],
+            error: msg,
+          });
+          return;
+        }
 
-      setModalState({ callId, callerLabel, items });
-    } catch {
-      setModalState({
+        const data: CallContactsResponse = await res.json();
+        const items = Array.isArray(data?.items) ? data.items : [];
+
+        if (items.length === 1 && items[0]?.url) {
+          const opened = window.open(items[0].url, '_blank', 'noopener,noreferrer');
+          if (opened) {
+            return;
+          }
+          setModalState({
+            callId: opts.callId,
+            callerLabel: opts.callerLabel,
+            items,
+          });
+          return;
+        }
+
+        setModalState({
+          callId: opts.callId,
+          callerLabel: opts.callerLabel,
+          items,
+        });
+      } catch {
+        setModalState({
+          callId: opts.callId,
+          callerLabel: opts.callerLabel,
+          items: [],
+          error: 'Не удалось выполнить поиск контактов в Битрикс24',
+        });
+      } finally {
+        if (opts.callId !== undefined) {
+          setLoadingCallId((prev) => (prev === opts.callId ? null : prev));
+        }
+        if (opts.phoneKey !== undefined) {
+          setLoadingPhone((prev) => (prev === opts.phoneKey ? null : prev));
+        }
+      }
+    },
+    []
+  );
+
+  const lookupCallContacts = useCallback(
+    (callId: number, callerLabel: string) => {
+      return performLookup(`/api/calls/${callId}/contacts`, {
         callId,
         callerLabel,
-        items: [],
-        error: 'Не удалось выполнить поиск контактов в Bitrix24',
       });
-    } finally {
-      setLoadingCallId((prev) => (prev === callId ? null : prev));
-    }
-  }, []);
+    },
+    [performLookup]
+  );
+
+  const lookupPhoneContacts = useCallback(
+    (phone: string) => {
+      const params = new URLSearchParams({ phone });
+      return performLookup(`/api/statistics/callers/contacts?${params.toString()}`, {
+        phoneKey: phone,
+        callerLabel: phone,
+      });
+    },
+    [performLookup]
+  );
 
   return {
     loadingCallId,
+    loadingPhone,
     modalState,
     closeModal: () => setModalState(null),
     lookupCallContacts,
+    lookupPhoneContacts,
   };
 }
 
@@ -112,10 +156,11 @@ export function BitrixContactsModal({
             <Users size={18} style={{ color: 'var(--primary)' }} />
             <div>
               <h2 style={{ fontSize: 16, fontWeight: 600, color: 'var(--dark)' }}>
-                Карточки Bitrix24
+                Карточки Битрикс24
               </h2>
               <p style={{ fontSize: 12, color: 'var(--muted)' }}>
-                Номер: {state.callerLabel} (звонок #{state.callId})
+                Номер: {state.callerLabel}
+                {state.callId !== undefined ? ` (звонок #${state.callId})` : ''}
               </p>
             </div>
           </div>
