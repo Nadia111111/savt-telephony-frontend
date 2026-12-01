@@ -1,4 +1,5 @@
 :root {
+  color-scheme: light;
   --primary: #2563EB;
   --primary-dark: #1D4ED8;
   --dark: #0F172A;
@@ -16,6 +17,7 @@
 }
 
 [data-theme="dark"] {
+  color-scheme: dark;
   --primary: #3B82F6;
   --primary-dark: #2563EB;
   --dark: #F8FAFC;
@@ -1168,4 +1170,36 @@ body {
   padding: 28px 28px;
   box-shadow: 0 20px 50px rgba(15, 23, 42, 0.18);
   backdrop-filter: blur(10px);
+}
+
+/* ============ CUSTOM SCROLLBARS ============ */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--soft);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, var(--primary), var(--primary-dark));
+  border-radius: 999px;
+  border: 1.5px solid var(--soft);
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #60A5FA;
+}
+
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--primary) var(--soft);
+  }
 }
