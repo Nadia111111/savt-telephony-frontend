@@ -8,6 +8,7 @@ import { useDepartmentFilterOptions, getEmployeeLabel } from '@/lib/departments-
 import { apiFetch, extractApiError } from '@/lib/api-client';
 import { useAudioPlayer } from '@/components/AudioPlayerContext';
 import CallDrawer from '@/components/CallDrawer';
+import CustomSelect from '@/components/CustomSelect';
 import { BitrixContactsModal, useCallContactsLookup } from '@/components/BitrixContactsModal';
 import { ArrowDownLeft, ArrowUpRight, ArrowDownRight, Play, Volume2, Search, Filter, AlertCircle, RefreshCw, ChevronLeft, ChevronRight } from 'lucide-react';
 
@@ -334,40 +335,34 @@ export default function HistoryPage() {
       {/* Панель фильтров */}
       <div className="card">
         <div className="filters-row">
-          <div className="field">
+          <div className="field" style={{ minWidth: 230 }}>
             <label>Период</label>
-            <select
-              className="select"
+            <CustomSelect
               value={selectedPeriodId}
-              onChange={(e) => {
-                setSelectedPeriodId(e.target.value as PeriodId);
+              onChange={(val) => {
+                setSelectedPeriodId(val as PeriodId);
                 setPageOffset(0);
               }}
-            >
-              {periodOptions.map((opt) => (
-                <option key={opt.id} value={opt.id}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
+              options={periodOptions.map((opt) => ({
+                value: opt.id,
+                label: opt.label,
+              }))}
+            />
           </div>
 
-          <div className="field">
+          <div className="field" style={{ minWidth: 210 }}>
             <label>Отдел (Сектор)</label>
-            <select
-              className="select"
+            <CustomSelect
               value={sector}
-              onChange={(e) => {
-                setSector(e.target.value);
+              onChange={(val) => {
+                setSector(String(val));
                 setPageOffset(0);
               }}
-            >
-              {departmentOptions.map((opt) => (
-                <option key={opt.value || 'all'} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
+              options={departmentOptions.map((opt) => ({
+                value: opt.value,
+                label: opt.label,
+              }))}
+            />
             {departmentsUnavailable && (
               <span style={{ fontSize: 11, color: 'var(--miss)', marginTop: 4 }}>
                 Справочник отделов недоступен

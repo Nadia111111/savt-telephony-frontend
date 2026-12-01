@@ -13,6 +13,7 @@ import { formatDateTimeFull } from '@/lib/date-utils';
 import { useStatisticsPeriods } from '@/lib/periods';
 import { useDepartmentFilterOptions } from '@/lib/departments-filter';
 import { apiFetch, extractApiError } from '@/lib/api-client';
+import CustomSelect from '@/components/CustomSelect';
 import { BitrixContactsModal, useCallContactsLookup } from '@/components/BitrixContactsModal';
 import {
   Users,
@@ -470,34 +471,28 @@ export default function StatisticsPage() {
       {/* Панель общих фильтров */}
       <div className="card">
         <div className="filters-row">
-          <div className="field">
+          <div className="field" style={{ minWidth: 230 }}>
             <label>Период</label>
-            <select
-              className="select"
+            <CustomSelect
               value={selectedPeriodId}
-              onChange={(e) => handlePeriodChange(e.target.value as PeriodId)}
-            >
-              {periodOptions.map((opt) => (
-                <option key={opt.id} value={opt.id}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
+              onChange={(val) => handlePeriodChange(val as PeriodId)}
+              options={periodOptions.map((opt) => ({
+                value: opt.id,
+                label: opt.label,
+              }))}
+            />
           </div>
 
-          <div className="field">
+          <div className="field" style={{ minWidth: 210 }}>
             <label>Отдел</label>
-            <select
-              className="select"
+            <CustomSelect
               value={sector}
-              onChange={(e) => handleSectorChange(e.target.value)}
-            >
-              {departmentOptions.map((opt) => (
-                <option key={opt.value || 'all'} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
+              onChange={(val) => handleSectorChange(String(val))}
+              options={departmentOptions.map((opt) => ({
+                value: opt.value,
+                label: opt.label,
+              }))}
+            />
             {departmentsUnavailable && (
               <span style={{ fontSize: 11, color: 'var(--miss)', marginTop: 4 }}>
                 Справочник отделов недоступен

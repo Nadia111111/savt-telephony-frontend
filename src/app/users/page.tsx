@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '@/components/AuthContext';
+import CustomSelect from '@/components/CustomSelect';
 import { AuthUser, UserRole, UsersPage } from '@/types/telephony';
 import { apiFetch, extractApiError } from '@/lib/api-client';
 import {
@@ -23,6 +24,12 @@ const ROLE_LABELS: Record<UserRole, string> = {
   manager: 'Менеджер (manager)',
   admin: 'Администратор (admin)',
 };
+
+const ROLE_OPTIONS: Array<{ value: UserRole; label: string }> = [
+  { value: 'viewer', label: ROLE_LABELS.viewer },
+  { value: 'manager', label: ROLE_LABELS.manager },
+  { value: 'admin', label: ROLE_LABELS.admin },
+];
 
 export default function UsersAdminPage() {
   const { user: currentUser, hasRole } = useAuth();
@@ -427,16 +434,11 @@ export default function UsersAdminPage() {
                 <label style={{ display: 'block', fontSize: 12, fontWeight: 500, color: 'var(--muted)', marginBottom: 6 }}>
                   Роль*
                 </label>
-                <select
-                  className="select"
-                  style={{ width: '100%' }}
+                <CustomSelect
                   value={newRole}
-                  onChange={(e) => setNewRole(e.target.value as UserRole)}
-                >
-                  <option value="viewer">{ROLE_LABELS.viewer}</option>
-                  <option value="manager">{ROLE_LABELS.manager}</option>
-                  <option value="admin">{ROLE_LABELS.admin}</option>
-                </select>
+                  onChange={(val) => setNewRole(val as UserRole)}
+                  options={ROLE_OPTIONS}
+                />
               </div>
 
               <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 4 }}>
@@ -476,16 +478,11 @@ export default function UsersAdminPage() {
                 <label style={{ display: 'block', fontSize: 12, fontWeight: 500, color: 'var(--muted)', marginBottom: 6 }}>
                   Роль
                 </label>
-                <select
-                  className="select"
-                  style={{ width: '100%' }}
+                <CustomSelect
                   value={editRole}
-                  onChange={(e) => setEditRole(e.target.value as UserRole)}
-                >
-                  <option value="viewer">{ROLE_LABELS.viewer}</option>
-                  <option value="manager">{ROLE_LABELS.manager}</option>
-                  <option value="admin">{ROLE_LABELS.admin}</option>
-                </select>
+                  onChange={(val) => setEditRole(val as UserRole)}
+                  options={ROLE_OPTIONS}
+                />
               </div>
 
               <div>

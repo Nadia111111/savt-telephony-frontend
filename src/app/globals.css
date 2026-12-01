@@ -519,7 +519,9 @@ select:focus {
   position: absolute;
   top: calc(100% + 6px);
   left: 0;
-  right: 0;
+  min-width: 100%;
+  width: max-content;
+  max-width: min(380px, 90vw);
   z-index: 60;
   padding: 6px;
   border-radius: 12px;
