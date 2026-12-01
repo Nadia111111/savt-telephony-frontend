@@ -522,8 +522,8 @@ export default function DepartmentsPage() {
               </div>
 
               {formSuccess && (
-                <div className="card" style={{ background: 'rgba(34, 197, 94, 0.1)', borderColor: 'var(--out)', padding: 12 }}>
-                  <p style={{ color: '#166534', fontSize: 13, display: 'flex', alignItems: 'center', gap: 8 }}>
+                <div className="card" style={{ background: 'rgba(34, 197, 94, 0.12)', borderColor: 'var(--out)', padding: 12 }}>
+                  <p style={{ color: 'var(--out)', fontSize: 13, fontWeight: 500, display: 'flex', alignItems: 'center', gap: 8 }}>
                     <CheckCircle2 size={16} /> {formSuccess}
                   </p>
                 </div>
