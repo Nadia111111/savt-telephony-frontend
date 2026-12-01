@@ -11,6 +11,7 @@ import {
   CallOutputsSettingsResponse,
 } from '@/types/telephony';
 import { useAuth } from '@/components/AuthContext';
+import CustomSelect from '@/components/CustomSelect';
 import { apiFetch, extractApiError } from '@/lib/api-client';
 import {
   Phone,
@@ -1011,25 +1012,14 @@ export default function SettingsPage() {
                   <label style={{ display: 'block', fontSize: 12, fontWeight: 500, color: 'var(--muted)', marginBottom: 6 }}>
                     Резервный отдел по умолчанию:
                   </label>
-                  <select
-                    style={{
-                      width: '100%',
-                      padding: '9px 12px',
-                      borderRadius: 8,
-                      border: '1px solid var(--border)',
-                      background: 'var(--card)',
-                      color: 'var(--dark)',
-                      fontSize: 13,
-                    }}
+                  <CustomSelect
                     value={settings.default_sector}
-                    onChange={(e) => setSettings({ ...settings, default_sector: Number(e.target.value) })}
-                  >
-                    {sectorSelectOptions.map((s) => (
-                      <option key={s.sector} value={s.sector}>
-                        {s.label}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => setSettings({ ...settings, default_sector: Number(val) })}
+                    options={sectorSelectOptions.map((s) => ({
+                      value: s.sector,
+                      label: s.label,
+                    }))}
+                  />
                   {departmentsError ? (
                     <span style={{ fontSize: 11, color: 'var(--miss)', display: 'block', marginTop: 4 }}>
                       {departmentsError}

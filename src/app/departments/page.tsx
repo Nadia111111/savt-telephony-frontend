@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/components/AuthContext';
+import CustomSelect from '@/components/CustomSelect';
 import { apiFetch, extractApiError } from '@/lib/api-client';
 import {
   DepartmentListItem,
@@ -541,30 +542,34 @@ export default function DepartmentsPage() {
                 {/* Сектор станции */}
                 <div className="field">
                   <label>Сектор станции</label>
-                  <select
-                    className="select"
+                  <CustomSelect
                     value={formSector}
                     disabled={!settingsAvailable || saving}
-                    onChange={(e) => setFormSector(Number(e.target.value))}
-                  >
-                    {[1, 2, 3, 4, 5].map((num) => {
-                      const bound = sectors.find((s: any) => (typeof s === 'number' ? s === num : s.sector === num));
-                      const isTakenByOther = bound && typeof bound === 'object' && bound.bound_department_id && bound.bound_department_id !== selectedDeptId;
-                      return (
-                        <option key={num} value={num}>
-                          Сектор {num} {isTakenByOther ? `(Занят отделом #${bound.bound_department_id})` : ''}
-                        </option>
+                    onChange={(val) => setFormSector(Number(val))}
+                    options={[1, 2, 3, 4, 5].map((num) => {
+                      const bound = sectors.find((s: any) =>
+                        typeof s === 'number' ? s === num : s.sector === num
                       );
+                      const isTakenByOther =
+                        bound &&
+                        typeof bound === 'object' &&
+                        bound.bound_department_id &&
+                        bound.bound_department_id !== selectedDeptId;
+                      return {
+                        value: num,
+                        label: `Сектор ${num}`,
+                        badge: isTakenByOther ? `Отдел #${bound.bound_department_id}` : undefined,
+                        badgeVariant: 'warning' as const,
+                      };
                     })}
-                  </select>
+                  />
                 </div>
 
                 {/* Основной номер */}
                 <div className="field">
                   <label>Основной телефонный номер</label>
                   <input
-                    className="search"
-                    style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--card)', color: 'var(--dark)' }}
+                    style={{ width: '100%', padding: '9px 12px', borderRadius: 10, border: '1px solid var(--border)', background: 'var(--card)', color: 'var(--dark)', fontSize: 13 }}
                     placeholder="+375 (29) 123-45-67"
                     value={formPrimaryNumber}
                     disabled={!settingsAvailable || saving}
