@@ -1,7 +1,15 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
-import { TelephonySettings, DayOfWeek, FeatureToggleResponse } from '@/types/telephony';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import {
+  TelephonySettings,
+  DayOfWeek,
+  DepartmentsResponse,
+  VoiceBotMode,
+  VoiceBotSettingsResponse,
+  BitrixContentFormat,
+  CallOutputsSettingsResponse,
+} from '@/types/telephony';
 import { useAuth } from '@/components/AuthContext';
 import { apiFetch, extractApiError } from '@/lib/api-client';
 import {
@@ -44,15 +52,37 @@ const DEFAULT_SETTINGS: TelephonySettings = {
   voicemail_silence_seconds: 5,
 };
 
-const SECTORS = [
-  { id: 1, name: 'Сектор 1 — Отдел продаж' },
-  { id: 2, name: 'Сектор 2 — Служба поддержки' },
-  { id: 3, name: 'Сектор 3 — Отдел разработки ПО' },
-  { id: 4, name: 'Сектор 4 — Администрация' },
-  { id: 5, name: 'Сектор 5 — Бухгалтерия' },
+const VOICE_BOT_MODES: Array<{
+  value: VoiceBotMode;
+  label: string;
+  description: string;
+}> = [
+  {
+    value: 'always',
+    label: 'По штатным правилам',
+    description:
+      'В рабочее время Ася отвечает в предусмотренных отделах. Вне графика действует нерабочий сценарий с Асей.',
+  },
+  {
+    value: 'afterhours',
+    label: 'Только в нерабочее время',
+    description:
+      'Днём звонок проходит по меню в отдел. После закрытия, в выходные по графику и в праздники отвечает Ася.',
+  },
+  {
+    value: 'off',
+    label: 'Выключена',
+    description:
+      'В рабочее время действует меню с маршрутизацией по отделам, вне графика доступно голосовое сообщение.',
+  },
 ];
 
-type ToggleConfig = {
+const BITRIX_CONTENT_OPTIONS: Array<{ value: BitrixContentFormat; label: string }> = [
+  { value: 'summary', label: 'Выжимку' },
+  { value: 'transcript', label: 'Полный диалог' },
+];
+
+type RemoteSettingConfig = {
   endpoint: string;
   unavailable503Message: string;
   unavailable404Message: string;
@@ -60,10 +90,10 @@ type ToggleConfig = {
   saveErrorFallback: string;
 };
 
-function useFeatureToggle(canManage: boolean, config: ToggleConfig) {
-  const [enabled, setEnabled] = useState<boolean | null>(null);
+function useRemoteSetting<T extends object>(canManage: boolean, config: RemoteSettingConfig) {
+  const [data, setData] = useState<T | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
-  const [saving, setSaving] = useState<boolean>(false);
+  const [savingKey, setSavingKey] = useState<string | null>(null);
   const [unavailableReason, setUnavailableReason] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -79,12 +109,12 @@ function useFeatureToggle(canManage: boolean, config: ToggleConfig) {
         const res = await apiFetch(config.endpoint, { cache: 'no-store' });
         if (res.status === 404) {
           setUnavailableReason(config.unavailable404Message);
-          setEnabled(null);
+          setData(null);
           return;
         }
         if (res.status === 503) {
           setUnavailableReason(config.unavailable503Message);
-          setEnabled(null);
+          setData(null);
           return;
         }
         if (res.status === 403) {
@@ -95,8 +125,8 @@ function useFeatureToggle(canManage: boolean, config: ToggleConfig) {
           setError(await extractApiError(res, `${config.loadErrorFallback} (${res.status})`));
           return;
         }
-        const data: FeatureToggleResponse = await res.json();
-        setEnabled(Boolean(data.enabled));
+        const json: T = await res.json();
+        setData(json);
         setUnavailableReason(null);
       } catch {
         setUnavailableReason(config.loadErrorFallback);
@@ -113,10 +143,9 @@ function useFeatureToggle(canManage: boolean, config: ToggleConfig) {
     ]
   );
 
-  const toggle = async () => {
-    if (enabled === null || saving || loading) return;
-    const nextValue = !enabled;
-    setSaving(true);
+  const savePatch = async (patch: Partial<T>, key: string, successMessage: string) => {
+    if (!data || savingKey || loading) return;
+    setSavingKey(key);
     setError(null);
     setSuccess(null);
 
@@ -124,7 +153,7 @@ function useFeatureToggle(canManage: boolean, config: ToggleConfig) {
     try {
       const res = await apiFetch(config.endpoint, {
         method: 'PUT',
-        body: JSON.stringify({ enabled: nextValue }),
+        body: JSON.stringify(patch),
       });
 
       if (res.status === 404) {
@@ -142,18 +171,17 @@ function useFeatureToggle(canManage: boolean, config: ToggleConfig) {
         failed = true;
         setError(await extractApiError(res, `${config.saveErrorFallback} (${res.status})`));
       } else {
-        const data: FeatureToggleResponse = await res.json();
-        const serverValue = typeof data?.enabled === 'boolean' ? data.enabled : nextValue;
-        setEnabled(serverValue);
+        const saved: T = await res.json();
+        setData(saved);
         setUnavailableReason(null);
-        setSuccess(serverValue ? 'Включено' : 'Отключено');
+        setSuccess(successMessage);
         setTimeout(() => setSuccess(null), 3500);
       }
     } catch {
       failed = true;
       setError(config.saveErrorFallback);
     } finally {
-      setSaving(false);
+      setSavingKey(null);
     }
 
     if (failed) {
@@ -162,15 +190,89 @@ function useFeatureToggle(canManage: boolean, config: ToggleConfig) {
   };
 
   return {
-    enabled,
+    data,
     loading,
-    saving,
+    savingKey,
     unavailableReason,
     error,
     success,
     fetchState,
-    toggle,
+    savePatch,
   };
+}
+
+function SettingAlertBanner({
+  state,
+}: {
+  state: {
+    unavailableReason: string | null;
+    error: string | null;
+    success: string | null;
+  };
+}) {
+  if (!state.unavailableReason && !state.error && !state.success) {
+    return null;
+  }
+
+  return (
+    <div>
+      {state.unavailableReason && (
+        <div
+          style={{
+            padding: '8px 12px',
+            borderRadius: 8,
+            background: 'rgba(239, 68, 68, 0.08)',
+            border: '1px solid rgba(239, 68, 68, 0.25)',
+            color: 'var(--miss)',
+            fontSize: 12,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+          }}
+        >
+          <AlertCircle size={14} style={{ flexShrink: 0 }} />
+          <span>{state.unavailableReason}</span>
+        </div>
+      )}
+      {state.error && state.error !== state.unavailableReason && (
+        <div
+          style={{
+            marginTop: state.unavailableReason ? 6 : 0,
+            padding: '8px 12px',
+            borderRadius: 8,
+            background: 'rgba(239, 68, 68, 0.08)',
+            border: '1px solid rgba(239, 68, 68, 0.25)',
+            color: 'var(--miss)',
+            fontSize: 12,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+          }}
+        >
+          <AlertCircle size={14} style={{ flexShrink: 0 }} />
+          <span>{state.error}</span>
+        </div>
+      )}
+      {state.success && !state.error && !state.unavailableReason && (
+        <div
+          style={{
+            padding: '8px 12px',
+            borderRadius: 8,
+            background: 'rgba(34, 197, 94, 0.1)',
+            border: '1px solid rgba(34, 197, 94, 0.3)',
+            color: 'var(--out)',
+            fontSize: 12,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+          }}
+        >
+          <CheckCircle2 size={14} style={{ flexShrink: 0 }} />
+          <span>{state.success}</span>
+        </div>
+      )}
+    </div>
+  );
 }
 
 export default function SettingsPage() {
@@ -178,6 +280,9 @@ export default function SettingsPage() {
   const canManage = hasRole('manager', 'admin');
 
   const [settings, setSettings] = useState<TelephonySettings>(DEFAULT_SETTINGS);
+  const [departmentOptions, setDepartmentOptions] = useState<Array<{ sector: number; label: string }>>([]);
+  const [departmentsLoading, setDepartmentsLoading] = useState<boolean>(true);
+  const [departmentsError, setDepartmentsError] = useState<string | null>(null);
   const [holidays, setHolidays] = useState<string[]>([]);
   const [newHolidayDate, setNewHolidayDate] = useState<string>('');
 
@@ -193,21 +298,59 @@ export default function SettingsPage() {
   const [holidaysError, setHolidaysError] = useState<string | null>(null);
   const [holidaysSuccess, setHolidaysSuccess] = useState<string | null>(null);
 
-  const voiceBotToggle = useFeatureToggle(canManage, {
+  const voiceBotSetting = useRemoteSetting<VoiceBotSettingsResponse>(canManage, {
     endpoint: '/api/settings/voice-bot',
     unavailable503Message: 'Настройка недоступна: нет связи с Asterisk (503)',
     unavailable404Message: 'Настройка недоступна: маршрут отсутствует (на ВМ ещё старая сборка)',
-    loadErrorFallback: 'Настройка голосового бота временно недоступна',
-    saveErrorFallback: 'Не удалось сохранить состояние голосового бота',
+    loadErrorFallback: 'Настройка режима Аси временно недоступна',
+    saveErrorFallback: 'Не удалось сохранить режим Аси',
   });
 
-  const callOutputsToggle = useFeatureToggle(canManage, {
+  const callOutputsSetting = useRemoteSetting<CallOutputsSettingsResponse>(canManage, {
     endpoint: '/api/settings/call-outputs',
     unavailable503Message: 'Настройка недоступна: сервис временно не отвечает (503)',
     unavailable404Message: 'Настройка недоступна: маршрут отсутствует (на ВМ ещё старая сборка)',
-    loadErrorFallback: 'Настройка выжимок и Bitrix24 временно недоступна',
-    saveErrorFallback: 'Не удалось сохранить состояние выжимок и отправки в Bitrix24',
+    loadErrorFallback: 'Настройка выжимок и Битрикс24 временно недоступна',
+    saveErrorFallback: 'Не удалось сохранить настройки выжимок и отправки в Битрикс24',
   });
+
+  // Загрузка списка отделов для резервного сектора
+  const fetchDepartments = useCallback(async () => {
+    if (!canManage) return;
+    setDepartmentsLoading(true);
+    setDepartmentsError(null);
+    try {
+      const res = await apiFetch('/api/departments', { cache: 'no-store' });
+      if (!res.ok) {
+        throw new Error(await extractApiError(res, `Ошибка загрузки списка отделов (${res.status})`));
+      }
+      const data: DepartmentsResponse = await res.json();
+      const options = (data.items || [])
+        .filter((item) => item.directory_present === true && item.settings?.sector !== undefined && item.settings?.sector !== null)
+        .map((item) => ({
+          sector: item.settings!.sector,
+          label: `Сектор ${item.settings!.sector} — ${item.name}`,
+        }))
+        .sort((a, b) => a.sector - b.sector);
+      setDepartmentOptions(options);
+    } catch (err: any) {
+      setDepartmentsError(err?.message || 'Ошибка загрузки списка отделов');
+      setDepartmentOptions([]);
+    } finally {
+      setDepartmentsLoading(false);
+    }
+  }, [canManage]);
+
+  const sectorSelectOptions = useMemo(() => {
+    const exists = departmentOptions.some((opt) => opt.sector === settings.default_sector);
+    if (exists || !settings.default_sector) {
+      return departmentOptions;
+    }
+    return [
+      { sector: settings.default_sector, label: `Сектор ${settings.default_sector}` },
+      ...departmentOptions,
+    ];
+  }, [departmentOptions, settings.default_sector]);
 
   // Загрузка настроек телефонии
   const fetchSettings = useCallback(async () => {
@@ -259,10 +402,18 @@ export default function SettingsPage() {
   useEffect(() => {
     if (!canManage) return;
     fetchSettings();
+    fetchDepartments();
     fetchHolidays();
-    voiceBotToggle.fetchState();
-    callOutputsToggle.fetchState();
-  }, [canManage, fetchSettings, fetchHolidays, voiceBotToggle.fetchState, callOutputsToggle.fetchState]);
+    voiceBotSetting.fetchState();
+    callOutputsSetting.fetchState();
+  }, [
+    canManage,
+    fetchSettings,
+    fetchDepartments,
+    fetchHolidays,
+    voiceBotSetting.fetchState,
+    callOutputsSetting.fetchState,
+  ]);
 
   // Переключение дня недели
   const toggleDay = (day: DayOfWeek) => {
@@ -412,9 +563,10 @@ export default function SettingsPage() {
     try {
       await Promise.all([
         fetchSettings(),
+        fetchDepartments(),
         fetchHolidays(),
-        voiceBotToggle.fetchState(),
-        callOutputsToggle.fetchState(),
+        voiceBotSetting.fetchState(),
+        callOutputsSetting.fetchState(),
       ]);
     } finally {
       setTimeout(() => setManualRefreshing(false), 450);
@@ -436,9 +588,10 @@ export default function SettingsPage() {
           style={{ marginBottom: 8 }}
           disabled={
             loading ||
+            departmentsLoading ||
             loadingHolidays ||
-            voiceBotToggle.loading ||
-            callOutputsToggle.loading ||
+            voiceBotSetting.loading ||
+            callOutputsSetting.loading ||
             manualRefreshing ||
             savingSettings
           }
@@ -446,7 +599,12 @@ export default function SettingsPage() {
           <RefreshCw
             size={14}
             className={
-              loading || loadingHolidays || voiceBotToggle.loading || callOutputsToggle.loading || manualRefreshing
+              loading ||
+              departmentsLoading ||
+              loadingHolidays ||
+              voiceBotSetting.loading ||
+              callOutputsSetting.loading ||
+              manualRefreshing
                 ? 'animate-spin'
                 : ''
             }
@@ -455,128 +613,255 @@ export default function SettingsPage() {
         </button>
       </div>
 
-      {/* Два переключателя управления сервисами (Ася и Выжимки/Bitrix24) */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 20, marginBottom: 24 }}>
-        {[
-          {
-            key: 'voice-bot',
-            title: 'Голосовой бот Ася',
-            icon: <Bot size={18} style={{ color: 'var(--primary)' }} />,
-            description:
-              'При отключении Ася пропускается для новых звонков: в рабочее время работает голосовое меню с маршрутизацией в отдел, вне рабочего — голосовое сообщение. Запись и расшифровка продолжают работать.',
-            state: voiceBotToggle,
-          },
-          {
-            key: 'call-outputs',
-            title: 'Выжимки и отправка в Bitrix24',
-            icon: <Send size={18} style={{ color: 'var(--primary)' }} />,
-            description:
-              'Единый переключатель формирования выжимок и доставки по звонкам в Bitrix24. Во время паузы продолжаются запись, расшифровка, Ася и чтение справочников; после включения накопившиеся задачи продолжат выполняться.',
-            state: callOutputsToggle,
-          },
-        ].map(({ key, title, icon, description, state }) => {
-          const isUnavailable = !!state.unavailableReason || state.enabled === null;
-          return (
-            <div key={key} className="card" style={{ margin: 0, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 12 }}>
-              <div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 10 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    {icon}
-                    <h3 style={{ fontSize: 15, fontWeight: 600, color: 'var(--dark)' }}>{title}</h3>
-                  </div>
-
-                  {state.loading ? (
-                    <span className="badge badge-neutral" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                      <RefreshCw size={12} className="animate-spin" /> Загрузка...
-                    </span>
-                  ) : state.unavailableReason ? (
-                    <span className="badge badge-danger">Недоступно</span>
-                  ) : (
-                    <button
-                      type="button"
-                      className={`btn ${state.enabled ? 'btn-primary' : ''}`}
-                      disabled={isUnavailable || state.saving || state.loading}
-                      onClick={state.toggle}
-                      style={{ minWidth: 118, justifyContent: 'center', padding: '6px 14px', fontSize: 12 }}
-                    >
-                      {state.saving ? (
-                        <>
-                          <RefreshCw size={13} className="animate-spin" /> Сохранение...
-                        </>
-                      ) : state.enabled ? (
-                        'Включено'
-                      ) : (
-                        'Выключено'
-                      )}
-                    </button>
-                  )}
-                </div>
-
-                <p style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.5 }}>{description}</p>
+      {/* Управление режимом Аси и настройками выжимок / Битрикс24 */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(360px, 1fr))', gap: 20, marginBottom: 24 }}>
+        {/* Карточка: Режим Аси */}
+        <div className="card" style={{ margin: 0, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 12 }}>
+          <div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 12 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Bot size={18} style={{ color: 'var(--primary)' }} />
+                <h3 style={{ fontSize: 15, fontWeight: 600, color: 'var(--dark)' }}>Режим Аси</h3>
               </div>
 
-              {(state.unavailableReason || state.error || state.success) && (
-                <div>
-                  {state.unavailableReason && (
-                    <div
-                      style={{
-                        padding: '8px 12px',
-                        borderRadius: 8,
-                        background: 'rgba(239, 68, 68, 0.08)',
-                        border: '1px solid rgba(239, 68, 68, 0.25)',
-                        color: 'var(--miss)',
-                        fontSize: 12,
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 6,
-                      }}
-                    >
-                      <AlertCircle size={14} style={{ flexShrink: 0 }} />
-                      <span>{state.unavailableReason}</span>
-                    </div>
-                  )}
-                  {state.error && state.error !== state.unavailableReason && (
-                    <div
-                      style={{
-                        marginTop: state.unavailableReason ? 6 : 0,
-                        padding: '8px 12px',
-                        borderRadius: 8,
-                        background: 'rgba(239, 68, 68, 0.08)',
-                        border: '1px solid rgba(239, 68, 68, 0.25)',
-                        color: 'var(--miss)',
-                        fontSize: 12,
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 6,
-                      }}
-                    >
-                      <AlertCircle size={14} style={{ flexShrink: 0 }} />
-                      <span>{state.error}</span>
-                    </div>
-                  )}
-                  {state.success && !state.error && !state.unavailableReason && (
-                    <div
-                      style={{
-                        padding: '8px 12px',
-                        borderRadius: 8,
-                        background: 'rgba(34, 197, 94, 0.1)',
-                        border: '1px solid rgba(34, 197, 94, 0.3)',
-                        color: 'var(--out)',
-                        fontSize: 12,
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 6,
-                      }}
-                    >
-                      <CheckCircle2 size={14} style={{ flexShrink: 0 }} />
-                      <span>{state.success}</span>
-                    </div>
-                  )}
-                </div>
-              )}
+              {voiceBotSetting.loading ? (
+                <span className="badge badge-neutral" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <RefreshCw size={12} className="animate-spin" /> Загрузка...
+                </span>
+              ) : voiceBotSetting.unavailableReason ? (
+                <span className="badge badge-danger">Недоступно</span>
+              ) : null}
             </div>
-          );
-        })}
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {VOICE_BOT_MODES.map((modeOpt) => {
+                const isSelected = voiceBotSetting.data?.mode === modeOpt.value;
+                const isSavingThis = voiceBotSetting.savingKey === modeOpt.value;
+                const isDisabled =
+                  voiceBotSetting.loading ||
+                  !!voiceBotSetting.unavailableReason ||
+                  !voiceBotSetting.data ||
+                  !!voiceBotSetting.savingKey;
+                return (
+                  <button
+                    key={modeOpt.value}
+                    type="button"
+                    disabled={isDisabled}
+                    onClick={() => {
+                      if (!isSelected) {
+                        voiceBotSetting.savePatch(
+                          { mode: modeOpt.value },
+                          modeOpt.value,
+                          `Режим Аси: ${modeOpt.label}`
+                        );
+                      }
+                    }}
+                    style={{
+                      textAlign: 'left',
+                      padding: '10px 12px',
+                      borderRadius: 10,
+                      border: isSelected ? '1px solid var(--primary)' : '1px solid var(--border)',
+                      background: isSelected ? 'rgba(59, 130, 246, 0.08)' : 'var(--card)',
+                      cursor: isDisabled ? 'not-allowed' : isSelected ? 'default' : 'pointer',
+                      opacity: isDisabled && !isSelected && !isSavingThis ? 0.65 : 1,
+                      transition: 'border-color .15s ease, background .15s ease',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                      <b style={{ fontSize: 13, color: 'var(--dark)' }}>{modeOpt.label}</b>
+                      {isSavingThis ? (
+                        <RefreshCw size={13} className="animate-spin" style={{ color: 'var(--primary)' }} />
+                      ) : isSelected ? (
+                        <span className="badge badge-success" style={{ fontSize: 11 }}>Выбран</span>
+                      ) : null}
+                    </div>
+                    <p style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.4, margin: 0 }}>
+                      {modeOpt.description}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+
+            <p style={{ fontSize: 11, color: 'var(--muted)', marginTop: 10, lineHeight: 1.4 }}>
+              Режим применяется к новым звонкам. Запись и расшифровка управляются отдельно от Аси.
+            </p>
+          </div>
+
+          <SettingAlertBanner state={voiceBotSetting} />
+        </div>
+
+        {/* Карточка: Выжимки и отправка в Битрикс24 */}
+        <div className="card" style={{ margin: 0, display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 12 }}>
+          <div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 12 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <Send size={18} style={{ color: 'var(--primary)' }} />
+                <h3 style={{ fontSize: 15, fontWeight: 600, color: 'var(--dark)' }}>Выжимки и отправка в Битрикс24</h3>
+              </div>
+
+              {callOutputsSetting.loading ? (
+                <span className="badge badge-neutral" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                  <RefreshCw size={12} className="animate-spin" /> Загрузка...
+                </span>
+              ) : callOutputsSetting.unavailableReason ? (
+                <span className="badge badge-danger">Недоступно</span>
+              ) : null}
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              {/* 1. Формировать выжимки */}
+              <div
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: 10,
+                  border: '1px solid var(--border)',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 12,
+                }}
+              >
+                <div>
+                  <b style={{ fontSize: 13, color: 'var(--dark)', display: 'block' }}>Формировать выжимки</b>
+                  <span style={{ fontSize: 12, color: 'var(--muted)' }}>
+                    Управляет созданием выжимок в карточках звонков.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className={`btn ${callOutputsSetting.data?.summary_enabled ? 'btn-primary' : ''}`}
+                  disabled={
+                    callOutputsSetting.loading ||
+                    !!callOutputsSetting.unavailableReason ||
+                    !callOutputsSetting.data ||
+                    !!callOutputsSetting.savingKey
+                  }
+                  onClick={() => {
+                    if (!callOutputsSetting.data) return;
+                    const next = !callOutputsSetting.data.summary_enabled;
+                    callOutputsSetting.savePatch(
+                      { summary_enabled: next },
+                      'summary_enabled',
+                      next ? 'Формирование выжимок включено' : 'Формирование выжимок выключено'
+                    );
+                  }}
+                  style={{ minWidth: 112, justifyContent: 'center', padding: '6px 12px', fontSize: 12, flexShrink: 0 }}
+                >
+                  {callOutputsSetting.savingKey === 'summary_enabled' ? (
+                    <RefreshCw size={13} className="animate-spin" />
+                  ) : callOutputsSetting.data?.summary_enabled ? (
+                    'Включено'
+                  ) : (
+                    'Выключено'
+                  )}
+                </button>
+              </div>
+
+              {/* 2. Отправлять в Битрикс24 */}
+              <div
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: 10,
+                  border: '1px solid var(--border)',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 12,
+                }}
+              >
+                <div>
+                  <b style={{ fontSize: 13, color: 'var(--dark)', display: 'block' }}>Отправлять в Битрикс24</b>
+                  <span style={{ fontSize: 12, color: 'var(--muted)' }}>
+                    Управляет доставкой. При паузе выжимки продолжают появляться в карточках.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className={`btn ${callOutputsSetting.data?.bitrix_enabled ? 'btn-primary' : ''}`}
+                  disabled={
+                    callOutputsSetting.loading ||
+                    !!callOutputsSetting.unavailableReason ||
+                    !callOutputsSetting.data ||
+                    !!callOutputsSetting.savingKey
+                  }
+                  onClick={() => {
+                    if (!callOutputsSetting.data) return;
+                    const next = !callOutputsSetting.data.bitrix_enabled;
+                    callOutputsSetting.savePatch(
+                      { bitrix_enabled: next },
+                      'bitrix_enabled',
+                      next ? 'Отправка в Битрикс24 включена' : 'Отправка в Битрикс24 выключена'
+                    );
+                  }}
+                  style={{ minWidth: 112, justifyContent: 'center', padding: '6px 12px', fontSize: 12, flexShrink: 0 }}
+                >
+                  {callOutputsSetting.savingKey === 'bitrix_enabled' ? (
+                    <RefreshCw size={13} className="animate-spin" />
+                  ) : callOutputsSetting.data?.bitrix_enabled ? (
+                    'Включено'
+                  ) : (
+                    'Выключено'
+                  )}
+                </button>
+              </div>
+
+              {/* 3. Что отправлять */}
+              <div
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: 10,
+                  border: '1px solid var(--border)',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 6 }}>
+                  <b style={{ fontSize: 13, color: 'var(--dark)' }}>Что отправлять</b>
+                  <div className="chips">
+                    {BITRIX_CONTENT_OPTIONS.map((opt) => {
+                      const active = callOutputsSetting.data?.bitrix_content === opt.value;
+                      const isDisabled =
+                        callOutputsSetting.loading ||
+                        !!callOutputsSetting.unavailableReason ||
+                        !callOutputsSetting.data ||
+                        !!callOutputsSetting.savingKey;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          className={`chip ${active ? 'active' : ''}`}
+                          disabled={isDisabled}
+                          onClick={() => {
+                            if (!active) {
+                              callOutputsSetting.savePatch(
+                                { bitrix_content: opt.value },
+                                `bitrix_content:${opt.value}`,
+                                `Формат отправки: ${opt.label}`
+                              );
+                            }
+                          }}
+                          style={{
+                            cursor: isDisabled ? 'not-allowed' : active ? 'default' : 'pointer',
+                            border: active ? 'none' : undefined,
+                          }}
+                        >
+                          {callOutputsSetting.savingKey === `bitrix_content:${opt.value}` ? (
+                            <RefreshCw size={12} className="animate-spin" />
+                          ) : null}
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <p style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.4, margin: 0 }}>
+                  Полный диалог отправляется после готовности расшифровки (в т.ч. при выключенных выжимках). Уже созданные задачи доставки сохраняют свой формат.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <SettingAlertBanner state={callOutputsSetting} />
+        </div>
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 0.8fr', gap: 24 }}>
@@ -739,13 +1024,21 @@ export default function SettingsPage() {
                     value={settings.default_sector}
                     onChange={(e) => setSettings({ ...settings, default_sector: Number(e.target.value) })}
                   >
-                    {SECTORS.map((s) => (
-                      <option key={s.id} value={s.id}>
-                        {s.name}
+                    {sectorSelectOptions.map((s) => (
+                      <option key={s.sector} value={s.sector}>
+                        {s.label}
                       </option>
                     ))}
                   </select>
-                  <span style={{ fontSize: 11, color: 'var(--muted)' }}>Куда направить при ошибках ввода</span>
+                  {departmentsError ? (
+                    <span style={{ fontSize: 11, color: 'var(--miss)', display: 'block', marginTop: 4 }}>
+                      {departmentsError}
+                    </span>
+                  ) : (
+                    <span style={{ fontSize: 11, color: 'var(--muted)' }}>
+                      Куда направить при ошибках ввода
+                    </span>
+                  )}
                 </div>
 
                 <div>

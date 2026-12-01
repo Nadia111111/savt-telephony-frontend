@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { CallDetail, FeatureToggleResponse } from '@/types/telephony';
+import { CallDetail, CallOutputsSettingsResponse } from '@/types/telephony';
 import { useAudioPlayer } from './AudioPlayerContext';
 import { useAuth } from './AuthContext';
 import { formatDuration, formatDateTimeFull, formatTime } from '@/lib/date-utils';
@@ -164,9 +164,16 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
     if (canManage) {
       apiFetch('/api/settings/call-outputs', { cache: 'no-store' })
         .then((res) => (res.ok ? res.json() : null))
-        .then((data: FeatureToggleResponse | null) => {
-          if (data && typeof data.enabled === 'boolean') {
-            setCallOutputsEnabled(data.enabled);
+        .then((data: CallOutputsSettingsResponse | null) => {
+          if (!data) return;
+          const summaryActive =
+            typeof data.summary_enabled === 'boolean'
+              ? data.summary_enabled
+              : typeof data.enabled === 'boolean'
+              ? data.enabled
+              : null;
+          if (summaryActive !== null) {
+            setCallOutputsEnabled(summaryActive);
           }
         })
         .catch(() => {});
@@ -653,9 +660,9 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                   {detail.bitrix_deliveries.map((del, idx) => (
                     <div
-                      key={idx}
+                      key={`${del.destination}-${del.target_id}-${del.part ?? idx}`}
                       className="card"
-                      style={{ padding: '12px 16px', margin: 0, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+                      style={{ padding: '12px 16px', margin: 0, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}
                     >
                       <div>
                         <b style={{ textTransform: 'capitalize' }}>
@@ -673,7 +680,12 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
                           </div>
                         )}
                       </div>
-                      <div>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                        {del.parts !== undefined && del.parts !== null && del.parts > 1 && del.part !== undefined && del.part !== null && (
+                          <span className="badge badge-neutral" style={{ fontSize: 11 }}>
+                            Часть {del.part} из {del.parts}
+                          </span>
+                        )}
                         {del.status === 'sent' && <span className="badge badge-success">Отправлено</span>}
                         {del.status === 'sending' && <span className="badge badge-warning">Отправка</span>}
                         {del.status === 'pending' && <span className="badge badge-neutral">В очереди</span>}

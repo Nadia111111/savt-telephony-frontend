@@ -52,6 +52,8 @@ export type BitrixDelivery = {
   status: 'pending' | 'sending' | 'sent' | 'failed' | 'uncertain';
   external_id: number | null;
   last_error: string | null;
+  part?: number | null;
+  parts?: number | null;
 };
 
 export type BotEvent = {
@@ -274,6 +276,22 @@ export type TelephonySettings = {
 
 export type HolidaysResponse = {
   dates: string[];
+};
+
+export type VoiceBotMode = 'always' | 'afterhours' | 'off';
+
+export type VoiceBotSettingsResponse = {
+  mode: VoiceBotMode;
+  enabled: boolean;
+};
+
+export type BitrixContentFormat = 'summary' | 'transcript';
+
+export type CallOutputsSettingsResponse = {
+  summary_enabled: boolean;
+  bitrix_enabled: boolean;
+  bitrix_content: BitrixContentFormat;
+  enabled?: boolean;
 };
 
 export type FeatureToggleResponse = {
