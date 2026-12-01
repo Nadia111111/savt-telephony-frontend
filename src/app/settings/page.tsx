@@ -16,7 +16,6 @@ import {
   AlertCircle,
   Sliders,
   Voicemail,
-  ShieldCheck,
   Lock,
   Bot,
   Send,
@@ -424,26 +423,17 @@ export default function SettingsPage() {
 
   return (
     <div>
-      {/* Подтабы */}
-      <div className="subtabs">
+      {/* Подтабы и кнопка обновления */}
+      <div className="subtabs" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
         <div className="subtab active">
           <Phone size={18} /> Параметры АТС и праздники
-        </div>
-      </div>
-
-      {/* Информационная шапка */}
-      <div className="card" style={{ marginBottom: 24, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <div>
-          <b style={{ fontSize: 15, color: 'var(--dark)' }}>Станция телефонии Asterisk 22 (SAVT)</b>
-          <p style={{ fontSize: 13, color: 'var(--muted)', marginTop: 4 }}>
-            Транк life:) с 10 одновременными каналами · Часовой пояс Europe/Minsk (UTC+3)
-          </p>
         </div>
         <button
           type="button"
           onClick={handleRefreshAll}
           className="btn"
           title="Обновить настройки с сервера"
+          style={{ marginBottom: 8 }}
           disabled={
             loading ||
             loadingHolidays ||
@@ -1030,17 +1020,6 @@ export default function SettingsPage() {
                 </div>
               )}
             </div>
-          </div>
-
-          {/* Информационная карточка */}
-          <div className="card">
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
-              <ShieldCheck size={18} style={{ color: 'var(--primary)' }} />
-              <b style={{ color: 'var(--dark)', fontSize: 13 }}>Безопасность и лимиты</b>
-            </div>
-            <p style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.5 }}>
-              Лимит очереди: до 2 ожидающих клиентов на отдел (задаётся на сервере в <code>queues.conf</code>). Все изменения параметров и праздников применяются в Asterisk на лету без прерывания текущих звонков.
-            </p>
           </div>
         </div>
       </div>
