@@ -218,7 +218,7 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
         <div className="drawer" onClick={(e) => e.stopPropagation()}>
           <div className="drawer-header">
             <div className="drawer-title">
-              <h2>Карточка звонка #{callId}</h2>
+              <h2>Карточка звонка</h2>
               <p>
                 {detail && (detail.caller || detail.caller_raw) ? (
                   <button
