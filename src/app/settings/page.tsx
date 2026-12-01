@@ -855,7 +855,7 @@ export default function SettingsPage() {
                   </div>
                 </div>
                 <p style={{ fontSize: 11, color: 'var(--muted)', lineHeight: 1.4, margin: 0 }}>
-                  Полный диалог отправляется после готовности расшифровки (в т.ч. при выключенных выжимках). Уже созданные задачи доставки сохраняют свой формат.
+                  Полный диалог отправляется после готовности расшифровки. Уже созданные задачи доставки сохраняют свой формат.
                 </p>
               </div>
             </div>
@@ -902,7 +902,7 @@ export default function SettingsPage() {
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
                 <div>
                   <label style={{ display: 'block', fontSize: 12, fontWeight: 500, color: 'var(--muted)', marginBottom: 6 }}>
-                    Время начала работы (opens_at):
+                    Время начала работы:
                   </label>
                   <input
                     type="time"
@@ -923,7 +923,7 @@ export default function SettingsPage() {
 
                 <div>
                   <label style={{ display: 'block', fontSize: 12, fontWeight: 500, color: 'var(--muted)', marginBottom: 6 }}>
-                    Время окончания работы (closes_at)*:
+                    Время окончания работы:
                   </label>
                   <input
                     type="time"
@@ -942,18 +942,14 @@ export default function SettingsPage() {
                   />
                 </div>
               </div>
-
-              <p style={{ fontSize: 12, color: 'var(--muted)', marginTop: 12, lineHeight: 1.4 }}>
-                * По гайду <code>closes_at</code> указывает на первую нерабочую минуту. Например, 17:00 означает завершение рабочего дня ровно в 17:00:00. После этого звонки переводятся на автоответчик.
-              </p>
             </div>
 
-            {/* Карточка 2: Логика голосового меню (IVR) */}
+            {/* Карточка 2: Логика голосового меню и дозвона */}
             <div className="card" style={{ marginBottom: 20 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14 }}>
                 <Sliders size={18} style={{ color: 'var(--primary)' }} />
                 <h3 style={{ fontSize: 15, fontWeight: 600, color: 'var(--dark)' }}>
-                  Сценарий голосового меню (IVR) и дозвона
+                  Сценарий голосового меню и дозвона
                 </h3>
               </div>
 
@@ -979,7 +975,7 @@ export default function SettingsPage() {
                     onChange={(e) => setSettings({ ...settings, menu_attempts: Number(e.target.value) })}
                     required
                   />
-                  <span style={{ fontSize: 11, color: 'var(--muted)' }}>Обычно 3 попытки ввода DTMF</span>
+                  <span style={{ fontSize: 11, color: 'var(--muted)' }}>Обычно 3 попытки ввода</span>
                 </div>
 
                 <div>
@@ -1033,7 +1029,7 @@ export default function SettingsPage() {
 
                 <div>
                   <label style={{ display: 'block', fontSize: 12, fontWeight: 500, color: 'var(--muted)', marginBottom: 6 }}>
-                    Время вызова сотрудника (ring_time, сек):
+                    Время вызова сотрудника:
                   </label>
                   <input
                     type="number"
@@ -1118,7 +1114,7 @@ export default function SettingsPage() {
 
               <div>
                 <label style={{ display: 'block', fontSize: 12, fontWeight: 500, color: 'var(--muted)', marginBottom: 6 }}>
-                  Общий лимит ожидания в очереди (queue_wait_seconds):
+                  Общий лимит ожидания в очереди:
                 </label>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                   <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 13, cursor: 'pointer' }}>
