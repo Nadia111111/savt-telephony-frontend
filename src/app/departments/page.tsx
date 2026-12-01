@@ -291,7 +291,7 @@ export default function DepartmentsPage() {
         throw new Error(`Ошибка сервера (${res.status})`);
       }
 
-      setFormSuccess('Настройки маршрутизации Asterisk успешно сохранены');
+      setFormSuccess('Настройки маршрутизации успешно сохранены');
       fetchDepartments();
     } catch (err: any) {
       // Демонстрационный режим сохранения
@@ -307,7 +307,7 @@ export default function DepartmentsPage() {
   // Снятие привязки (DELETE)
   const handleDeleteSettings = async () => {
     if (!selectedDeptId) return;
-    if (!confirm('Вы уверены, что хотите снять привязку номера и сектора Asterisk с этого отдела?')) return;
+    if (!confirm('Вы уверены, что хотите снять привязку номера и сектора с этого отдела?')) return;
 
     setSaving(true);
     setFormError(null);
@@ -321,7 +321,7 @@ export default function DepartmentsPage() {
         return;
       }
       if (res.status === 204 || res.ok) {
-        setFormSuccess('Привязка к станции Asterisk успешно снята');
+        setFormSuccess('Привязка успешно снята');
         fetchDepartments();
         populateForm(null, selectedDeptId);
       } else {
@@ -510,11 +510,11 @@ export default function DepartmentsPage() {
               </div>
             </div>
 
-            {/* Настройки маршрутизации звонков Asterisk */}
+            {/* Настройки маршрутизации звонков */}
             <div className="detail-section" style={{ borderTop: '1px solid var(--border)', paddingTop: 20 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <h3>
-                  <PhoneCall size={18} /> Маршрутизация Asterisk
+                  <PhoneCall size={18} /> Маршрутизация
                 </h3>
                 {deptDetail.settings ? (
                   <span className="badge badge-success">Подключен</span>
@@ -542,7 +542,7 @@ export default function DepartmentsPage() {
               <form onSubmit={handleSaveSettings} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
                 {/* Сектор станции */}
                 <div className="field">
-                  <label>Сектор станции Asterisk (Очередь вызова)</label>
+                  <label>Сектор станции</label>
                   <select
                     className="select"
                     value={formSector}
@@ -563,7 +563,7 @@ export default function DepartmentsPage() {
 
                 {/* Основной номер */}
                 <div className="field">
-                  <label>Основной телефонный номер (DID)*</label>
+                  <label>Основной телефонный номер</label>
                   <input
                     className="search"
                     style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--card)', color: 'var(--dark)' }}
