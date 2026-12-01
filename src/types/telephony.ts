@@ -49,6 +49,8 @@ export type CallSummary = {
 export type BitrixDelivery = {
   destination: 'deal' | 'contact' | 'company' | 'chat';
   target_id: number;
+  target_name?: string | null;
+  target_url?: string | null;
   status: 'pending' | 'sending' | 'sent' | 'failed' | 'uncertain';
   external_id: number | null;
   last_error: string | null;
@@ -69,6 +71,8 @@ export type ObjectLookupMatch = {
   project_number?: string | null;
   cabinet_number?: string | null;
   bitrix_deal_id?: number | string | null;
+  bitrix_deal_name?: string | null;
+  bitrix_deal_url?: string | null;
 };
 
 export type ObjectLookup = {
@@ -78,6 +82,7 @@ export type ObjectLookup = {
 };
 
 export type CallDetail = CallListItem & {
+  caller_name?: string | null;
   transcription_status:
     | 'pending'
     | 'submitting'

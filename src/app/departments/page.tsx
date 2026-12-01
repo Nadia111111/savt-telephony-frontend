@@ -549,10 +549,18 @@ export default function DepartmentsPage() {
                         typeof bound === 'object' &&
                         bound.bound_department_id &&
                         bound.bound_department_id !== selectedDeptId;
+                      const boundDeptName = isTakenByOther
+                        ? bound.bound_department_name ||
+                          departments.find((d) => d.id === bound.bound_department_id)?.name
+                        : undefined;
                       return {
                         value: num,
                         label: `Сектор ${num}`,
-                        badge: isTakenByOther ? `Отдел #${bound.bound_department_id}` : undefined,
+                        badge: isTakenByOther
+                          ? boundDeptName
+                            ? `Занят: ${boundDeptName}`
+                            : 'Занят'
+                          : undefined,
                         badgeVariant: 'warning' as const,
                       };
                     })}

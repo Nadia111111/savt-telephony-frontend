@@ -286,9 +286,8 @@ export default function UsersAdminPage() {
         <table className="table">
           <thead>
             <tr>
-              <th style={{ width: '10%' }}>ID</th>
-              <th style={{ width: '30%' }}>Логин</th>
-              <th style={{ width: '25%' }}>Роль</th>
+              <th style={{ width: '35%' }}>Логин</th>
+              <th style={{ width: '30%' }}>Роль</th>
               <th style={{ width: '20%' }}>Статус</th>
               <th style={{ width: '15%', textAlign: 'right' }}>Действия</th>
             </tr>
@@ -296,14 +295,14 @@ export default function UsersAdminPage() {
           <tbody>
             {loading && users.length === 0 ? (
               <tr>
-                <td colSpan={5} style={{ textAlign: 'center', padding: '36px 0', color: 'var(--muted)' }}>
+                <td colSpan={4} style={{ textAlign: 'center', padding: '36px 0', color: 'var(--muted)' }}>
                   <RefreshCw className="animate-spin" size={20} style={{ margin: '0 auto 8px' }} />
                   Загрузка аккаунтов...
                 </td>
               </tr>
             ) : users.length === 0 ? (
               <tr>
-                <td colSpan={5} style={{ textAlign: 'center', padding: '36px 0', color: 'var(--muted)' }}>
+                <td colSpan={4} style={{ textAlign: 'center', padding: '36px 0', color: 'var(--muted)' }}>
                   Аккаунты не найдены
                 </td>
               </tr>
@@ -313,7 +312,6 @@ export default function UsersAdminPage() {
                 const isSelf = currentUser?.id === u.id;
                 return (
                   <tr key={u.id} className="data-row" onClick={() => openEditModal(u)}>
-                    <td style={{ color: 'var(--muted)', fontVariantNumeric: 'tabular-nums' }}>#{u.id}</td>
                     <td>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                         <b style={{ color: 'var(--dark)' }}>{u.username}</b>

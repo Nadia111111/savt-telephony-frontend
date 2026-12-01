@@ -195,7 +195,7 @@ export function BitrixContactsModal({
               >
                 <div>
                   <b style={{ fontSize: 14, color: 'var(--dark)', display: 'block' }}>
-                    {item.name || `Контакт #${item.id ?? idx + 1}`}
+                    {item.name || 'Контакт'}
                   </b>
                   {item.phones && item.phones.length > 0 && (
                     <span style={{ fontSize: 12, color: 'var(--muted)' }}>

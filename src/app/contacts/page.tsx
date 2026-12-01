@@ -332,8 +332,7 @@ export default function ContactsPageView() {
                 return (
                   <tr key={contact.id} className="data-row">
                     <td>
-                      <b style={{ color: 'var(--dark)', display: 'block' }}>{contact.name || `Контакт #${contact.id}`}</b>
-                      <span style={{ fontSize: 11, color: 'var(--muted)' }}>ID: #{contact.id}</span>
+                      <b style={{ color: 'var(--dark)', display: 'block' }}>{contact.name || 'Контакт без имени'}</b>
                     </td>
                     <td>
                       {contact.phones && contact.phones.length > 0 ? (

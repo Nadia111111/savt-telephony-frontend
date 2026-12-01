@@ -21,12 +21,20 @@ import {
   ChevronDown,
   ChevronUp,
   Search,
+  ExternalLink,
 } from 'lucide-react';
 
 interface CallDrawerProps {
   callId: number | null;
   onClose: () => void;
 }
+
+const RECIPIENT_LABELS: Record<'chat' | 'contact' | 'company' | 'deal', string> = {
+  chat: 'Сотрудник',
+  contact: 'Контакт',
+  company: 'Компания',
+  deal: 'Сделка',
+};
 
 const KNOWN_BOT_STAGE_LABELS: Record<string, string> = {
   started: 'Запуск',
@@ -201,6 +209,8 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
   if (!callId) return null;
 
   const callerNumber = detail?.caller || detail?.caller_raw || 'Не определён';
+  const titleTarget = detail?.caller_name?.trim() || detail?.caller?.trim() || detail?.caller_raw?.trim();
+  const drawerTitle = titleTarget ? `Звонок — ${titleTarget}` : 'Звонок';
   const startedAtFormatted = detail ? formatDateTimeFull(detail.started_at) : '';
   const outcomeBadge = detail ? getOutcomeBadge(detail) : null;
   const hasBotSection = Boolean(
@@ -218,7 +228,7 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
         <div className="drawer" onClick={(e) => e.stopPropagation()}>
           <div className="drawer-header">
             <div className="drawer-title">
-              <h2>Карточка звонка</h2>
+              <h2>{drawerTitle}</h2>
               <p>
                 {detail && (detail.caller || detail.caller_raw) ? (
                   <button
@@ -281,7 +291,7 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
                 <div>
                   <div style={{ fontSize: 11, color: 'var(--muted)', textTransform: 'uppercase' }}>Отдел</div>
                   <div style={{ fontSize: 14, fontWeight: 500, marginTop: 4 }}>
-                    {detail.sector_name || (detail.sector ? `Сектор ${detail.sector}` : '—')}
+                    {detail.sector_name || '—'}
                   </div>
                 </div>
                 <div>
@@ -379,13 +389,29 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
                             <b style={{ color: 'var(--dark)' }}>{detail.object_lookup.match.cabinet_number}</b>
                           </div>
                         )}
-                        {detail.object_lookup.match.bitrix_deal_id !== undefined &&
-                          detail.object_lookup.match.bitrix_deal_id !== null && (
-                            <div>
-                              <span style={{ color: 'var(--muted)' }}>Сделка Bitrix24: </span>
-                              <b style={{ color: 'var(--dark)' }}>#{detail.object_lookup.match.bitrix_deal_id}</b>
-                            </div>
-                          )}
+                        {(detail.object_lookup.match.bitrix_deal_url?.trim() ||
+                          detail.object_lookup.match.bitrix_deal_name?.trim()) && (
+                          <div style={{ gridColumn: '1 / -1' }}>
+                            <span style={{ color: 'var(--muted)' }}>Связанная сделка: </span>
+                            {detail.object_lookup.match.bitrix_deal_url?.trim() ? (
+                              <a
+                                href={detail.object_lookup.match.bitrix_deal_url.trim()}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="link"
+                                style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontWeight: 600 }}
+                              >
+                                {detail.object_lookup.match.bitrix_deal_name?.trim() ||
+                                  'Открыть сделку в Битрикс24'}
+                                <ExternalLink size={12} />
+                              </a>
+                            ) : (
+                              <b style={{ color: 'var(--dark)' }}>
+                                {detail.object_lookup.match.bitrix_deal_name?.trim()}
+                              </b>
+                            )}
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
@@ -658,42 +684,60 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
 
               {detail.bitrix_deliveries && detail.bitrix_deliveries.length > 0 ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  {detail.bitrix_deliveries.map((del, idx) => (
-                    <div
-                      key={`${del.destination}-${del.target_id}-${del.part ?? idx}`}
-                      className="card"
-                      style={{ padding: '12px 16px', margin: 0, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}
-                    >
-                      <div>
-                        <b style={{ textTransform: 'capitalize' }}>
-                          {del.destination === 'deal' && 'Сделка в CRM'}
-                          {del.destination === 'chat' && 'Личное сообщение сотруднику'}
-                          {del.destination === 'contact' && 'Контакт в CRM'}
-                          {del.destination === 'company' && 'Компания в CRM'}
-                        </b>
-                        <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 2 }}>
-                          ID получателя: {del.target_id} {del.external_id ? `· ID сообщения/комментария: ${del.external_id}` : ''}
-                        </div>
-                        {del.last_error && (
-                          <div style={{ fontSize: 11, color: 'var(--miss)', marginTop: 2 }}>
-                            {del.last_error}
+                  {detail.bitrix_deliveries.map((del, idx) => {
+                    const label =
+                      del.target_name?.trim() ||
+                      RECIPIENT_LABELS[del.destination] ||
+                      del.destination;
+                    const url = del.target_url?.trim();
+                    const deliveryKind =
+                      del.destination === 'chat' ? 'Личное сообщение' : 'Комментарий в CRM';
+
+                    return (
+                      <div
+                        key={`${del.destination}-${del.target_id}-${del.part ?? idx}`}
+                        className="card"
+                        style={{ padding: '12px 16px', margin: 0, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}
+                      >
+                        <div style={{ minWidth: 0 }}>
+                          {url ? (
+                            <a
+                              href={url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="link"
+                              style={{ fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 5 }}
+                            >
+                              <span>{label}</span>
+                              <ExternalLink size={12} />
+                            </a>
+                          ) : (
+                            <b style={{ color: 'var(--dark)', display: 'block' }}>{label}</b>
+                          )}
+                          <div style={{ fontSize: 12, color: 'var(--muted)', marginTop: 2 }}>
+                            {deliveryKind}
                           </div>
-                        )}
+                          {del.last_error && (
+                            <div style={{ fontSize: 11, color: 'var(--miss)', marginTop: 2 }}>
+                              {del.last_error}
+                            </div>
+                          )}
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                          {del.parts !== undefined && del.parts !== null && del.parts > 1 && del.part !== undefined && del.part !== null && (
+                            <span className="badge badge-neutral" style={{ fontSize: 11 }}>
+                              Часть {del.part} из {del.parts}
+                            </span>
+                          )}
+                          {del.status === 'sent' && <span className="badge badge-success">Отправлено</span>}
+                          {del.status === 'sending' && <span className="badge badge-warning">Отправка</span>}
+                          {del.status === 'pending' && <span className="badge badge-neutral">В очереди</span>}
+                          {del.status === 'uncertain' && <span className="badge badge-warning">Доставка не подтверждена</span>}
+                          {del.status === 'failed' && <span className="badge badge-danger">Ошибка</span>}
+                        </div>
                       </div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0, flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-                        {del.parts !== undefined && del.parts !== null && del.parts > 1 && del.part !== undefined && del.part !== null && (
-                          <span className="badge badge-neutral" style={{ fontSize: 11 }}>
-                            Часть {del.part} из {del.parts}
-                          </span>
-                        )}
-                        {del.status === 'sent' && <span className="badge badge-success">Отправлено</span>}
-                        {del.status === 'sending' && <span className="badge badge-warning">Отправка</span>}
-                        {del.status === 'pending' && <span className="badge badge-neutral">В очереди</span>}
-                        {del.status === 'uncertain' && <span className="badge badge-warning">Доставка не подтверждена</span>}
-                        {del.status === 'failed' && <span className="badge badge-danger">Ошибка</span>}
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               ) : (
                 <div className="summary-card" style={{ color: 'var(--muted)' }}>
