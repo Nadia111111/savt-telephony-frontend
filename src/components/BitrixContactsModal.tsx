@@ -148,7 +148,14 @@ export function BitrixContactsModal({
     >
       <div
         className="card"
-        style={{ width: '100%', maxWidth: 460, margin: 16, padding: 24 }}
+        style={{
+          width: '100%',
+          maxWidth: 460,
+          margin: 16,
+          padding: 24,
+          borderColor: 'rgba(59, 130, 246, 0.35)',
+          boxShadow: '0 20px 50px rgba(0, 0, 0, 0.45)',
+        }}
         onClick={(e) => e.stopPropagation()}
       >
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
@@ -160,7 +167,6 @@ export function BitrixContactsModal({
               </h2>
               <p style={{ fontSize: 12, color: 'var(--muted)' }}>
                 Номер: {state.callerLabel}
-                {state.callId !== undefined ? ` (звонок #${state.callId})` : ''}
               </p>
             </div>
           </div>
@@ -198,17 +204,7 @@ export function BitrixContactsModal({
                 href={item.url}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="card"
-                style={{
-                  margin: 0,
-                  padding: '12px 14px',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  textDecoration: 'none',
-                  color: 'inherit',
-                  transition: 'border-color .15s ease, background .15s ease',
-                }}
+                className="bitrix-contact-card"
               >
                 <div>
                   <b style={{ fontSize: 14, color: 'var(--dark)', display: 'block' }}>
