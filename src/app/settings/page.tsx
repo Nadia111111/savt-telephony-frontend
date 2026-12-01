@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   TelephonySettings,
   DayOfWeek,
@@ -12,6 +12,8 @@ import {
 } from '@/types/telephony';
 import { useAuth } from '@/components/AuthContext';
 import CustomSelect from '@/components/CustomSelect';
+import CustomDatePicker from '@/components/CustomDatePicker';
+import CustomTimePicker from '@/components/CustomTimePicker';
 import { apiFetch, extractApiError } from '@/lib/api-client';
 import {
   Phone,
@@ -273,6 +275,70 @@ function SettingAlertBanner({
         </div>
       )}
     </div>
+  );
+}
+
+function NumericInput({
+  value,
+  min,
+  max,
+  onChangeValue,
+  style,
+}: {
+  value: number;
+  min: number;
+  max: number;
+  onChangeValue: (next: number) => void;
+  style?: React.CSSProperties;
+}) {
+  const [text, setText] = useState<string>(String(value));
+  const focusedRef = useRef(false);
+
+  useEffect(() => {
+    if (!focusedRef.current) {
+      setText(String(value));
+    }
+  }, [value]);
+
+  return (
+    <input
+      type="text"
+      inputMode="numeric"
+      style={{
+        width: '100%',
+        padding: '9px 12px',
+        borderRadius: 10,
+        border: '1px solid var(--border)',
+        background: 'var(--card)',
+        color: 'var(--dark)',
+        fontSize: 13,
+        fontVariantNumeric: 'tabular-nums',
+        ...style,
+      }}
+      value={text}
+      onFocus={() => {
+        focusedRef.current = true;
+      }}
+      onChange={(e) => {
+        const raw = e.target.value;
+        if (!/^\d*$/.test(raw)) return;
+        setText(raw);
+        if (raw !== '') {
+          onChangeValue(Number(raw));
+        }
+      }}
+      onBlur={() => {
+        focusedRef.current = false;
+        if (text.trim() === '') {
+          setText(String(value));
+          return;
+        }
+        const parsed = Number(text);
+        const clamped = Math.min(max, Math.max(min, Number.isFinite(parsed) ? parsed : value));
+        setText(String(clamped));
+        onChangeValue(clamped);
+      }}
+    />
   );
 }
 
@@ -904,20 +970,9 @@ export default function SettingsPage() {
                   <label style={{ display: 'block', fontSize: 12, fontWeight: 500, color: 'var(--muted)', marginBottom: 6 }}>
                     Время начала работы:
                   </label>
-                  <input
-                    type="time"
-                    style={{
-                      width: '100%',
-                      padding: '9px 12px',
-                      borderRadius: 8,
-                      border: '1px solid var(--border)',
-                      background: 'var(--card)',
-                      color: 'var(--dark)',
-                      fontSize: 13,
-                    }}
+                  <CustomTimePicker
                     value={settings.opens_at}
-                    onChange={(e) => setSettings({ ...settings, opens_at: e.target.value })}
-                    required
+                    onChange={(val) => setSettings({ ...settings, opens_at: val })}
                   />
                 </div>
 
@@ -925,20 +980,9 @@ export default function SettingsPage() {
                   <label style={{ display: 'block', fontSize: 12, fontWeight: 500, color: 'var(--muted)', marginBottom: 6 }}>
                     Время окончания работы:
                   </label>
-                  <input
-                    type="time"
-                    style={{
-                      width: '100%',
-                      padding: '9px 12px',
-                      borderRadius: 8,
-                      border: '1px solid var(--border)',
-                      background: 'var(--card)',
-                      color: 'var(--dark)',
-                      fontSize: 13,
-                    }}
+                  <CustomTimePicker
                     value={settings.closes_at}
-                    onChange={(e) => setSettings({ ...settings, closes_at: e.target.value })}
-                    required
+                    onChange={(val) => setSettings({ ...settings, closes_at: val })}
                   />
                 </div>
               </div>
@@ -958,22 +1002,11 @@ export default function SettingsPage() {
                   <label style={{ display: 'block', fontSize: 12, fontWeight: 500, color: 'var(--muted)', marginBottom: 6 }}>
                     Попытки выбора клавиши (1–5):
                   </label>
-                  <input
-                    type="number"
-                    min="1"
-                    max="5"
-                    style={{
-                      width: '100%',
-                      padding: '9px 12px',
-                      borderRadius: 8,
-                      border: '1px solid var(--border)',
-                      background: 'var(--card)',
-                      color: 'var(--dark)',
-                      fontSize: 13,
-                    }}
+                  <NumericInput
+                    min={1}
+                    max={5}
                     value={settings.menu_attempts}
-                    onChange={(e) => setSettings({ ...settings, menu_attempts: Number(e.target.value) })}
-                    required
+                    onChangeValue={(num) => setSettings({ ...settings, menu_attempts: num })}
                   />
                   <span style={{ fontSize: 11, color: 'var(--muted)' }}>Обычно 3 попытки ввода</span>
                 </div>
@@ -982,22 +1015,11 @@ export default function SettingsPage() {
                   <label style={{ display: 'block', fontSize: 12, fontWeight: 500, color: 'var(--muted)', marginBottom: 6 }}>
                     Ожидание нажатия цифры (сек):
                   </label>
-                  <input
-                    type="number"
-                    min="1"
-                    max="30"
-                    style={{
-                      width: '100%',
-                      padding: '9px 12px',
-                      borderRadius: 8,
-                      border: '1px solid var(--border)',
-                      background: 'var(--card)',
-                      color: 'var(--dark)',
-                      fontSize: 13,
-                    }}
+                  <NumericInput
+                    min={1}
+                    max={30}
                     value={settings.menu_timeout_seconds}
-                    onChange={(e) => setSettings({ ...settings, menu_timeout_seconds: Number(e.target.value) })}
-                    required
+                    onChangeValue={(num) => setSettings({ ...settings, menu_timeout_seconds: num })}
                   />
                   <span style={{ fontSize: 11, color: 'var(--muted)' }}>По умолчанию 6 секунд</span>
                 </div>
@@ -1031,22 +1053,11 @@ export default function SettingsPage() {
                   <label style={{ display: 'block', fontSize: 12, fontWeight: 500, color: 'var(--muted)', marginBottom: 6 }}>
                     Время вызова сотрудника:
                   </label>
-                  <input
-                    type="number"
-                    min="5"
-                    max="120"
-                    style={{
-                      width: '100%',
-                      padding: '9px 12px',
-                      borderRadius: 8,
-                      border: '1px solid var(--border)',
-                      background: 'var(--card)',
-                      color: 'var(--dark)',
-                      fontSize: 13,
-                    }}
+                  <NumericInput
+                    min={5}
+                    max={120}
                     value={settings.ring_time_seconds}
-                    onChange={(e) => setSettings({ ...settings, ring_time_seconds: Number(e.target.value) })}
-                    required
+                    onChangeValue={(num) => setSettings({ ...settings, ring_time_seconds: num })}
                   />
                   <span style={{ fontSize: 11, color: 'var(--muted)' }}>Сколько звонить сотруднику (по умолч. 20 с)</span>
                 </div>
@@ -1067,22 +1078,11 @@ export default function SettingsPage() {
                   <label style={{ display: 'block', fontSize: 12, fontWeight: 500, color: 'var(--muted)', marginBottom: 6 }}>
                     Макс. длина сообщения (сек):
                   </label>
-                  <input
-                    type="number"
-                    min="10"
-                    max="600"
-                    style={{
-                      width: '100%',
-                      padding: '9px 12px',
-                      borderRadius: 8,
-                      border: '1px solid var(--border)',
-                      background: 'var(--card)',
-                      color: 'var(--dark)',
-                      fontSize: 13,
-                    }}
+                  <NumericInput
+                    min={10}
+                    max={600}
                     value={settings.voicemail_max_seconds}
-                    onChange={(e) => setSettings({ ...settings, voicemail_max_seconds: Number(e.target.value) })}
-                    required
+                    onChangeValue={(num) => setSettings({ ...settings, voicemail_max_seconds: num })}
                   />
                   <span style={{ fontSize: 11, color: 'var(--muted)' }}>По умолчанию 120 секунд</span>
                 </div>
@@ -1091,22 +1091,11 @@ export default function SettingsPage() {
                   <label style={{ display: 'block', fontSize: 12, fontWeight: 500, color: 'var(--muted)', marginBottom: 6 }}>
                     Порог тишины для отбоя (сек):
                   </label>
-                  <input
-                    type="number"
-                    min="1"
-                    max="30"
-                    style={{
-                      width: '100%',
-                      padding: '9px 12px',
-                      borderRadius: 8,
-                      border: '1px solid var(--border)',
-                      background: 'var(--card)',
-                      color: 'var(--dark)',
-                      fontSize: 13,
-                    }}
+                  <NumericInput
+                    min={1}
+                    max={30}
                     value={settings.voicemail_silence_seconds}
-                    onChange={(e) => setSettings({ ...settings, voicemail_silence_seconds: Number(e.target.value) })}
-                    required
+                    onChangeValue={(num) => setSettings({ ...settings, voicemail_silence_seconds: num })}
                   />
                   <span style={{ fontSize: 11, color: 'var(--muted)' }}>Завершение записи при молчании</span>
                 </div>
@@ -1138,24 +1127,15 @@ export default function SettingsPage() {
                 </div>
 
                 {settings.queue_wait_seconds !== null && (
-                  <div style={{ marginTop: 10 }}>
-                    <input
-                      type="number"
-                      min="10"
-                      max="600"
-                      style={{
-                        width: '200px',
-                        padding: '8px 12px',
-                        borderRadius: 8,
-                        border: '1px solid var(--border)',
-                        background: 'var(--card)',
-                        color: 'var(--dark)',
-                        fontSize: 13,
-                      }}
+                  <div style={{ marginTop: 10, display: 'flex', alignItems: 'center', gap: 8 }}>
+                    <NumericInput
+                      min={10}
+                      max={600}
                       value={settings.queue_wait_seconds}
-                      onChange={(e) => setSettings({ ...settings, queue_wait_seconds: Number(e.target.value) })}
+                      onChangeValue={(num) => setSettings({ ...settings, queue_wait_seconds: num })}
+                      style={{ width: '200px' }}
                     />
-                    <span style={{ fontSize: 11, color: 'var(--muted)', marginLeft: 8 }}>секунд до автоответчика</span>
+                    <span style={{ fontSize: 11, color: 'var(--muted)' }}>секунд до автоответчика</span>
                   </div>
                 )}
               </div>
@@ -1206,26 +1186,19 @@ export default function SettingsPage() {
               <label style={{ display: 'block', fontSize: 12, fontWeight: 500, color: 'var(--muted)', marginBottom: 6 }}>
                 Добавить праздничную дату:
               </label>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <input
-                  type="date"
-                  style={{
-                    flex: 1,
-                    padding: '8px 12px',
-                    borderRadius: 8,
-                    border: '1px solid var(--border)',
-                    background: 'var(--card)',
-                    color: 'var(--dark)',
-                    fontSize: 13,
-                  }}
-                  value={newHolidayDate}
-                  onChange={(e) => setNewHolidayDate(e.target.value)}
-                  required
-                />
+              <div style={{ display: 'flex', gap: 8, alignItems: 'stretch' }}>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <CustomDatePicker
+                    value={newHolidayDate}
+                    onChange={setNewHolidayDate}
+                    markedDates={holidays}
+                    placeholder="Выберите праздничную дату"
+                  />
+                </div>
                 <button
                   type="submit"
                   className="btn btn-primary"
-                  style={{ padding: '8px 14px' }}
+                  style={{ padding: '8px 14px', flexShrink: 0 }}
                   disabled={addingHoliday || !newHolidayDate}
                 >
                   <Plus size={14} /> Добавить
