@@ -14,7 +14,6 @@ import {
 import {
   Users,
   Building,
-  Settings,
   Plus,
   Trash2,
   RefreshCw,
@@ -360,11 +359,6 @@ export default function DepartmentsPage() {
         <Link href="/departments" className="subtab active">
           <Building size={18} /> Отделы
         </Link>
-        <div className="subtabs-right">
-          <button className="btn">
-            <Settings size={16} /> Интеграция с CRM
-          </button>
-        </div>
       </div>
 
       {backendError && (
