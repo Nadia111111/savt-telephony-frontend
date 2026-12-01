@@ -63,19 +63,6 @@ export function useCallContactsLookup() {
         const data: CallContactsResponse = await res.json();
         const items = Array.isArray(data?.items) ? data.items : [];
 
-        if (items.length === 1 && items[0]?.url) {
-          const opened = window.open(items[0].url, '_blank', 'noopener,noreferrer');
-          if (opened) {
-            return;
-          }
-          setModalState({
-            callId: opts.callId,
-            callerLabel: opts.callerLabel,
-            items,
-          });
-          return;
-        }
-
         setModalState({
           callId: opts.callId,
           callerLabel: opts.callerLabel,
