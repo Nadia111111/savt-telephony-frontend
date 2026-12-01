@@ -472,9 +472,7 @@ export default function DepartmentsPage() {
             <div className="drawer-header">
               <div className="drawer-title">
                 <h2>{deptDetail.name}</h2>
-                <p>
-                  ID в Битрикс24: #{deptDetail.id} · {deptDetail.employee_count} сотрудников
-                </p>
+                <p>{deptDetail.employee_count} сотрудников</p>
               </div>
               <button className="close-btn" onClick={() => setSelectedDeptId(null)} title="Закрыть">
                 <X size={18} />
