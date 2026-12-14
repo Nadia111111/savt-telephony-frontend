@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useState, useCallback } from 'react';
-import { CallContactMatch, CallContactsResponse } from '@/types/telephony';
+import React, { useState, useCallback, useEffect } from 'react';
+import { CallContactMatch, CallContactsResponse, CallBlacklistStatus } from '@/types/telephony';
+import { useAuth } from './AuthContext';
 import { apiFetch, extractApiError } from '@/lib/api-client';
-import { ExternalLink, X, Users, AlertCircle } from 'lucide-react';
+import { ExternalLink, X, Users, AlertCircle, Ban, RefreshCw, CheckCircle2 } from 'lucide-react';
 
 export type CallContactsModalState = {
   callId?: number;
@@ -125,7 +126,133 @@ export function BitrixContactsModal({
   state: CallContactsModalState;
   onClose: () => void;
 }) {
+  const { hasRole } = useAuth();
+  const canManage = hasRole('manager', 'admin');
+
+  const [blacklist, setBlacklist] = useState<CallBlacklistStatus | null>(null);
+  const [blacklistLoading, setBlacklistLoading] = useState(false);
+  const [blacklistActionLoading, setBlacklistActionLoading] = useState(false);
+  const [blacklistError, setBlacklistError] = useState<string | null>(null);
+
+  const fetchCallBlacklist = useCallback(
+    async (callId: number) => {
+      if (!canManage) return;
+      setBlacklistLoading(true);
+      setBlacklistError(null);
+      try {
+        const res = await apiFetch(`/api/calls/${callId}/blacklist`, { cache: 'no-store' });
+        if (res.status === 403 || res.status === 404) {
+          setBlacklist(null);
+          return;
+        }
+        if (res.status === 503) {
+          setBlacklistError('Не удалось связаться с АТС');
+          return;
+        }
+        if (!res.ok) {
+          setBlacklistError(await extractApiError(res, `Ошибка проверки блокировки (${res.status})`));
+          return;
+        }
+        const data: CallBlacklistStatus = await res.json();
+        setBlacklist({
+          number: data?.number ?? null,
+          blocked_keys: Array.isArray(data?.blocked_keys) ? data.blocked_keys : [],
+        });
+      } catch {
+        setBlacklistError('Не удалось связаться с АТС');
+      } finally {
+        setBlacklistLoading(false);
+      }
+    },
+    [canManage]
+  );
+
+  useEffect(() => {
+    setBlacklist(null);
+    setBlacklistError(null);
+    setBlacklistActionLoading(false);
+    if (state?.callId !== undefined && canManage) {
+      fetchCallBlacklist(state.callId);
+    }
+  }, [state?.callId, canManage, fetchCallBlacklist]);
+
   if (!state) return null;
+
+  const handleBlock = async () => {
+    if (!state.callId || !blacklist?.number || blacklistActionLoading) return;
+    setBlacklistActionLoading(true);
+    setBlacklistError(null);
+
+    try {
+      const res = await apiFetch('/api/settings/blacklist', {
+        method: 'POST',
+        body: JSON.stringify({ number: blacklist.number }),
+      });
+
+      if (res.status === 422) {
+        setBlacklistError('Укажите полный телефонный номер');
+        return;
+      }
+      if (res.status === 503) {
+        setBlacklistError('Не удалось связаться с АТС');
+        return;
+      }
+      if (res.status === 403) {
+        setBlacklistError('Нет доступа для блокировки номера');
+        return;
+      }
+      if (!res.ok) {
+        setBlacklistError(await extractApiError(res, `Ошибка блокировки (${res.status})`));
+        return;
+      }
+
+      await fetchCallBlacklist(state.callId);
+    } catch {
+      setBlacklistError('Не удалось связаться с АТС');
+    } finally {
+      setBlacklistActionLoading(false);
+    }
+  };
+
+  const handleUnblock = async () => {
+    if (!state.callId || !blacklist || blacklist.blocked_keys.length === 0 || blacklistActionLoading) {
+      return;
+    }
+    setBlacklistActionLoading(true);
+    setBlacklistError(null);
+
+    try {
+      for (const key of blacklist.blocked_keys) {
+        const res = await apiFetch(`/api/settings/blacklist/${encodeURIComponent(key)}`, {
+          method: 'DELETE',
+        });
+        if (res.status === 503) {
+          setBlacklistError('Не удалось связаться с АТС');
+          break;
+        }
+        if (res.status === 403) {
+          setBlacklistError('Нет доступа для разблокировки номера');
+          break;
+        }
+        if (!res.ok && res.status !== 204 && res.status !== 404) {
+          setBlacklistError(await extractApiError(res, `Ошибка разблокировки (${res.status})`));
+          break;
+        }
+      }
+      await fetchCallBlacklist(state.callId);
+    } catch {
+      setBlacklistError('Не удалось связаться с АТС');
+    } finally {
+      setBlacklistActionLoading(false);
+    }
+  };
+
+  const showBlacklistBar =
+    canManage &&
+    state.callId !== undefined &&
+    (blacklistLoading || blacklistError !== null || (blacklist !== null && blacklist.number !== null));
+
+  const isBlocked = Boolean(blacklist && blacklist.blocked_keys.length > 0);
 
   return (
     <div
@@ -161,6 +288,88 @@ export function BitrixContactsModal({
             <X size={16} />
           </button>
         </div>
+
+        {/* Блокировка номера (отдельно от списка CRM-карточек) */}
+        {showBlacklistBar && (
+          <div
+            style={{
+              marginBottom: 14,
+              padding: '10px 12px',
+              borderRadius: 10,
+              border: '1px solid var(--border)',
+              background: 'var(--soft)',
+            }}
+          >
+            {blacklistLoading && !blacklist ? (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12, color: 'var(--muted)' }}>
+                <RefreshCw size={13} className="animate-spin" /> Проверка блокировки номера...
+              </div>
+            ) : blacklist?.number ? (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+                {isBlocked ? (
+                  <>
+                    <span
+                      className="badge badge-danger"
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: 5, fontSize: 12 }}
+                    >
+                      <Ban size={12} /> Номер заблокирован
+                    </span>
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ padding: '6px 12px', fontSize: 12 }}
+                      disabled={blacklistActionLoading || blacklistLoading}
+                      onClick={handleUnblock}
+                    >
+                      {blacklistActionLoading ? (
+                        <RefreshCw size={13} className="animate-spin" />
+                      ) : (
+                        <CheckCircle2 size={13} />
+                      )}
+                      {' '}Разблокировать
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <span style={{ fontSize: 12, color: 'var(--muted)' }}>
+                      Блокировка входящих звонков
+                    </span>
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ padding: '6px 12px', fontSize: 12, color: 'var(--miss)' }}
+                      disabled={blacklistActionLoading || blacklistLoading}
+                      onClick={handleBlock}
+                    >
+                      {blacklistActionLoading ? (
+                        <RefreshCw size={13} className="animate-spin" />
+                      ) : (
+                        <Ban size={13} />
+                      )}
+                      {' '}Заблокировать номер
+                    </button>
+                  </>
+                )}
+              </div>
+            ) : null}
+
+            {blacklistError && (
+              <div
+                style={{
+                  marginTop: blacklist?.number ? 8 : 0,
+                  fontSize: 12,
+                  color: 'var(--miss)',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 6,
+                }}
+              >
+                <AlertCircle size={13} style={{ flexShrink: 0 }} />
+                <span>{blacklistError}</span>
+              </div>
+            )}
+          </div>
+        )}
 
         {state.error ? (
           <div

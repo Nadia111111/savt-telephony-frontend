@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { CallDetail, CallOutputsSettingsResponse } from '@/types/telephony';
 import { useAudioPlayer } from './AudioPlayerContext';
 import { useAuth } from './AuthContext';
@@ -124,19 +124,34 @@ function parseTranscriptContent(rawText: string): ParsedTranscriptResult {
   return { mode: 'dialogue', lines: dialogueLines };
 }
 
+const IN_PROGRESS_STATUSES = new Set(['pending', 'submitting', 'processing']);
+
+function isCallStillProcessing(d: CallDetail): boolean {
+  return (
+    d.ended_at === null ||
+    IN_PROGRESS_STATUSES.has(d.transcription_status || '') ||
+    IN_PROGRESS_STATUSES.has(d.full_transcription_status || '') ||
+    d.summary_status === 'pending' ||
+    d.bitrix_routing_status === 'pending'
+  );
+}
+
 export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
   const [detail, setDetail] = useState<CallDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [botDiagnosticsOpen, setBotDiagnosticsOpen] = useState(false);
   const [callOutputsEnabled, setCallOutputsEnabled] = useState<boolean | null>(null);
+  const [transcriptView, setTranscriptView] = useState<'short' | 'full'>('short');
+  const [retranscribing, setRetranscribing] = useState(false);
+  const [retranscribeError, setRetranscribeError] = useState<string | null>(null);
 
   const { hasRole } = useAuth();
   const canManage = hasRole('manager', 'admin');
   const { playCall, currentCall, audioKind, audioError } = useAudioPlayer();
   const { loadingCallId, modalState: contactsModalState, closeModal: closeContactsModal, lookupCallContacts } = useCallContactsLookup();
 
-  const fetchCallDetail = async (id: number) => {
+  const fetchCallDetail = useCallback(async (id: number) => {
     try {
       const res = await apiFetch(`/api/calls/${id}`, { cache: 'no-store' });
       if (!res.ok) {
@@ -156,10 +171,14 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
       setError(err.message || 'Ошибка загрузки данных звонка');
       return null;
     }
-  };
+  }, []);
 
   useEffect(() => {
     setBotDiagnosticsOpen(false);
+    setTranscriptView('short');
+    setRetranscribing(false);
+    setRetranscribeError(null);
+
     if (!callId) {
       setDetail(null);
       setError(null);
@@ -186,27 +205,57 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
         })
         .catch(() => {});
     }
+  }, [callId, canManage, fetchCallDetail]);
 
-    // Обновляем открытую карточку, пока звонок идёт или этапы обработки не завершились
-    const interval = setInterval(async () => {
-      const current = await fetchCallDetail(callId);
-      if (
-        current &&
-        current.ended_at !== null &&
-        current.transcription_status !== 'pending' &&
-        current.transcription_status !== 'processing' &&
-        current.transcription_status !== 'submitting' &&
-        current.summary_status !== 'pending' &&
-        current.bitrix_routing_status !== 'pending'
-      ) {
-        clearInterval(interval);
-      }
-    }, 7000);
+  const stillProcessing = detail ? isCallStillProcessing(detail) : false;
+
+  useEffect(() => {
+    if (!callId || !stillProcessing) return;
+
+    const interval = setInterval(() => {
+      fetchCallDetail(callId);
+    }, 5000);
 
     return () => clearInterval(interval);
-  }, [callId, canManage]);
+  }, [callId, stillProcessing, fetchCallDetail]);
 
   if (!callId) return null;
+
+  const handleRetranscribeVoicemail = async () => {
+    if (!detail || retranscribing) return;
+    setRetranscribing(true);
+    setRetranscribeError(null);
+
+    try {
+      const res = await apiFetch(`/api/calls/${detail.id}/retranscribe-voicemail`, {
+        method: 'POST',
+      });
+
+      if (res.status === 409) {
+        setRetranscribeError(
+          await extractApiError(res, 'Полная расшифровка недоступна для этого звонка')
+        );
+        return;
+      }
+      if (res.status === 403) {
+        setRetranscribeError('Нет доступа для запуска полной расшифровки');
+        return;
+      }
+      if (!res.ok && res.status !== 204) {
+        setRetranscribeError(
+          await extractApiError(res, `Ошибка запуска расшифровки (${res.status})`)
+        );
+        return;
+      }
+
+      setTranscriptView('full');
+      await fetchCallDetail(detail.id);
+    } catch {
+      setRetranscribeError('Не удалось запустить полную расшифровку');
+    } finally {
+      setRetranscribing(false);
+    }
+  };
 
   const callerNumber = detail?.caller || detail?.caller_raw || 'Не определён';
   const titleTarget = detail?.caller_name?.trim() || detail?.caller?.trim() || detail?.caller_raw?.trim();
@@ -220,7 +269,88 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
         detail.object_lookup)
   );
   const botEvents = detail?.bot_events ? detail.bot_events.slice(0, 50) : [];
-  const parsedTranscript = detail?.transcript ? parseTranscriptContent(detail.transcript) : null;
+
+  const hasFullSwitcher = detail?.full_transcription_status != null;
+  const activeTranscriptMode: 'short' | 'full' =
+    hasFullSwitcher && transcriptView === 'full' ? 'full' : 'short';
+  const canRetranscribeVoicemail = Boolean(
+    canManage &&
+      detail &&
+      detail.has_message &&
+      detail.has_recording &&
+      detail.full_transcription_status !== 'completed' &&
+      !IN_PROGRESS_STATUSES.has(detail.full_transcription_status || '')
+  );
+
+  const renderTranscriptSectionBody = (
+    status: CallDetail['transcription_status'] | undefined,
+    errorMsg: string | null | undefined,
+    rawText: string | null | undefined,
+    pendingText: string
+  ) => {
+    if (status === 'failed') {
+      return (
+        <div className="summary-card" style={{ color: 'var(--miss)' }}>
+          {errorMsg || 'Ошибка расшифровки аудиозаписи.'}
+        </div>
+      );
+    }
+
+    if (status && IN_PROGRESS_STATUSES.has(status)) {
+      return (
+        <div className="summary-card" style={{ color: 'var(--muted)', display: 'flex', alignItems: 'center', gap: 8 }}>
+          <RefreshCw size={14} className="animate-spin" />
+          <span>{pendingText}</span>
+        </div>
+      );
+    }
+
+    if (status === 'completed' && (!rawText || !rawText.trim())) {
+      return (
+        <div className="summary-card" style={{ color: 'var(--muted)' }}>
+          Речь не распознана.
+        </div>
+      );
+    }
+
+    if (rawText && rawText.trim()) {
+      const parsed = parseTranscriptContent(rawText);
+      if (parsed.mode === 'plain') {
+        return (
+          <div className="summary-card" style={{ whiteSpace: 'pre-wrap', lineHeight: 1.55 }}>
+            {parsed.text}
+          </div>
+        );
+      }
+      return (
+        <div className="chat-transcript">
+          {parsed.lines.map((line) => {
+            const isClient = line.speaker.toLowerCase().includes('клиент');
+            return (
+              <div
+                key={line.id}
+                className={`chat-bubble ${isClient ? 'client' : 'staff'}`}
+              >
+                {(line.time || line.speaker) && (
+                  <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--muted)', marginBottom: 2 }}>
+                    {line.time && <span className="chat-time">{line.time} </span>}
+                    {line.speaker}
+                  </div>
+                )}
+                <div>{line.text}</div>
+              </div>
+            );
+          })}
+        </div>
+      );
+    }
+
+    return (
+      <div className="summary-card" style={{ color: 'var(--muted)' }}>
+        Статус обработки пока отсутствует.
+      </div>
+    );
+  };
 
   return (
     <>
@@ -615,67 +745,124 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
 
             {/* Расшифровка */}
             <div className="detail-section">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                 <h3><MessageSquare size={18} /> Расшифровка</h3>
-                {detail.transcription_status === 'completed' &&
-                  (detail.transcript && detail.transcript.trim() ? (
-                    <span className="badge badge-success">Распознано</span>
-                  ) : (
-                    <span className="badge badge-neutral">Речь не распознана</span>
-                  ))}
-                {(detail.transcription_status === 'pending' ||
-                  detail.transcription_status === 'submitting' ||
-                  detail.transcription_status === 'processing') && (
-                  <span className="badge badge-warning">Расшифровка в обработке</span>
-                )}
-                {detail.transcription_status === 'failed' && <span className="badge badge-danger">Ошибка</span>}
+                {(() => {
+                  const shownStatus =
+                    activeTranscriptMode === 'full'
+                      ? detail.full_transcription_status ?? null
+                      : detail.transcription_status;
+                  const shownText =
+                    activeTranscriptMode === 'full'
+                      ? detail.full_transcript ?? null
+                      : detail.transcript;
+
+                  return (
+                    <>
+                      {shownStatus === 'completed' &&
+                        (shownText && shownText.trim() ? (
+                          <span className="badge badge-success">Распознано</span>
+                        ) : (
+                          <span className="badge badge-neutral">Речь не распознана</span>
+                        ))}
+                      {shownStatus && IN_PROGRESS_STATUSES.has(shownStatus) && (
+                        <span className="badge badge-warning">
+                          {activeTranscriptMode === 'full'
+                            ? 'Полная расшифровка готовится'
+                            : 'Расшифровка в обработке'}
+                        </span>
+                      )}
+                      {shownStatus === 'failed' && <span className="badge badge-danger">Ошибка</span>}
+                    </>
+                  );
+                })()}
               </div>
 
-              {detail.transcription_status === 'failed' ? (
-                <div className="summary-card" style={{ color: 'var(--miss)' }}>
-                  {detail.transcription_error || 'Ошибка расшифровки аудиозаписи.'}
-                </div>
-              ) : detail.transcription_status === 'pending' ||
-                detail.transcription_status === 'submitting' ||
-                detail.transcription_status === 'processing' ? (
-                <div className="summary-card" style={{ color: 'var(--muted)' }}>
-                  Расшифровка в обработке...
-                </div>
-              ) : detail.transcription_status === 'completed' && (!detail.transcript || !detail.transcript.trim()) ? (
-                <div className="summary-card" style={{ color: 'var(--muted)' }}>
-                  Речь не распознана.
-                </div>
-              ) : parsedTranscript ? (
-                parsedTranscript.mode === 'plain' ? (
-                  <div className="summary-card" style={{ whiteSpace: 'pre-wrap', lineHeight: 1.55 }}>
-                    {parsedTranscript.text}
-                  </div>
-                ) : (
-                  <div className="chat-transcript">
-                    {parsedTranscript.lines.map((line) => {
-                      const isClient = line.speaker.toLowerCase().includes('клиент');
-                      return (
-                        <div
-                          key={line.id}
-                          className={`chat-bubble ${isClient ? 'client' : 'staff'}`}
-                        >
-                          {(line.time || line.speaker) && (
-                            <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--muted)', marginBottom: 2 }}>
-                              {line.time && <span className="chat-time">{line.time} </span>}
-                              {line.speaker}
-                            </div>
-                          )}
-                          <div>{line.text}</div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )
-              ) : (
-                <div className="summary-card" style={{ color: 'var(--muted)' }}>
-                  Статус обработки пока отсутствует.
+              {(hasFullSwitcher || canRetranscribeVoicemail) && (
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 10,
+                    flexWrap: 'wrap',
+                    marginBottom: 10,
+                  }}
+                >
+                  {hasFullSwitcher && (
+                    <div className="chips">
+                      <button
+                        type="button"
+                        className={`chip ${activeTranscriptMode === 'short' ? 'active' : ''}`}
+                        style={{ border: activeTranscriptMode === 'short' ? 'none' : undefined }}
+                        onClick={() => setTranscriptView('short')}
+                      >
+                        Голосовое сообщение
+                      </button>
+                      <button
+                        type="button"
+                        className={`chip ${activeTranscriptMode === 'full' ? 'active' : ''}`}
+                        style={{ border: activeTranscriptMode === 'full' ? 'none' : undefined }}
+                        onClick={() => setTranscriptView('full')}
+                      >
+                        Весь звонок
+                      </button>
+                    </div>
+                  )}
+
+                  {canRetranscribeVoicemail && (
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ padding: '6px 12px', fontSize: 12 }}
+                      disabled={retranscribing}
+                      onClick={handleRetranscribeVoicemail}
+                    >
+                      {retranscribing ? (
+                        <>
+                          <RefreshCw size={13} className="animate-spin" /> Запуск...
+                        </>
+                      ) : (
+                        'Расшифровать весь звонок'
+                      )}
+                    </button>
+                  )}
                 </div>
               )}
+
+              {retranscribeError && (
+                <div
+                  style={{
+                    marginBottom: 10,
+                    padding: '8px 12px',
+                    borderRadius: 8,
+                    background: 'rgba(239, 68, 68, 0.08)',
+                    border: '1px solid rgba(239, 68, 68, 0.25)',
+                    color: 'var(--miss)',
+                    fontSize: 12,
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                  }}
+                >
+                  <AlertCircle size={14} style={{ flexShrink: 0 }} />
+                  <span>{retranscribeError}</span>
+                </div>
+              )}
+
+              {activeTranscriptMode === 'full'
+                ? renderTranscriptSectionBody(
+                    detail.full_transcription_status ?? null,
+                    detail.full_transcription_error,
+                    detail.full_transcript,
+                    'Полная расшифровка готовится'
+                  )
+                : renderTranscriptSectionBody(
+                    detail.transcription_status,
+                    detail.transcription_error,
+                    detail.transcript,
+                    'Расшифровка в обработке...'
+                  )}
             </div>
 
             {/* Доставка в Bitrix24 */}

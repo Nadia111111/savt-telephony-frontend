@@ -92,6 +92,15 @@ export type CallDetail = CallListItem & {
     | null;
   transcription_error?: string | null;
   transcript: string | null;
+  full_transcription_status?:
+    | 'pending'
+    | 'submitting'
+    | 'processing'
+    | 'completed'
+    | 'failed'
+    | null;
+  full_transcription_error?: string | null;
+  full_transcript?: string | null;
   summary_status: 'pending' | 'completed' | 'skipped' | 'failed' | null;
   summary_error?: string | null;
   summary: CallSummary | null;
@@ -289,6 +298,11 @@ export type BlacklistListResponse = {
 
 export type BlacklistAddResponse = {
   number: string;
+};
+
+export type CallBlacklistStatus = {
+  number: string | null;
+  blocked_keys: string[];
 };
 
 export type VoiceBotMode = 'always' | 'afterhours' | 'off';
