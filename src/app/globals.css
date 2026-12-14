@@ -1261,6 +1261,21 @@ select:focus {
 
 /* ============ AUTH SCREEN & FLOATING LOGOS ============ */
 .auth-screen {
+  --primary: #3B82F6;
+  --primary-dark: #2563EB;
+  --dark: #F8FAFC;
+  --bg: #090D16;
+  --card: #131B2A;
+  --border: #1E293B;
+  --muted: #94A3B8;
+  --muted2: #64748B;
+  --soft: #1E293B;
+  --in: #60A5FA;
+  --out: #4ADE80;
+  --miss: #F87171;
+  --wait: #FBBF24;
+  color-scheme: dark;
+  color: var(--dark);
   min-height: 100vh;
   width: 100%;
   display: flex;
