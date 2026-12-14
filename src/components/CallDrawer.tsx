@@ -276,10 +276,9 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
   const canRetranscribeVoicemail = Boolean(
     canManage &&
       detail &&
-      detail.has_message &&
+      (detail.voicemail_left === true || detail.has_message) &&
       detail.has_recording &&
-      detail.full_transcription_status !== 'completed' &&
-      !IN_PROGRESS_STATUSES.has(detail.full_transcription_status || '')
+      (detail.full_transcription_status == null || detail.full_transcription_status === 'failed')
   );
 
   const renderTranscriptSectionBody = (
@@ -822,12 +821,22 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
                         <>
                           <RefreshCw size={13} className="animate-spin" /> Запуск...
                         </>
+                      ) : detail.full_transcription_status === 'failed' ? (
+                        'Повторить полную расшифровку'
                       ) : (
                         'Расшифровать весь звонок'
                       )}
                     </button>
                   )}
                 </div>
+              )}
+
+              {hasFullSwitcher && (
+                <p style={{ fontSize: 12, color: 'var(--muted)', marginBottom: 8, lineHeight: 1.4 }}>
+                  {activeTranscriptMode === 'full'
+                    ? 'Только речь клиента от начала до конца звонка (без фраз автоответчика и АТС).'
+                    : 'Речь клиента после звукового сигнала (по ней строятся выжимка и отправка в Bitrix24).'}
+                </p>
               )}
 
               {retranscribeError && (
