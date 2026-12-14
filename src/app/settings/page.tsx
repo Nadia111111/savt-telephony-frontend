@@ -9,6 +9,8 @@ import {
   VoiceBotSettingsResponse,
   BitrixContentFormat,
   CallOutputsSettingsResponse,
+  BlacklistListResponse,
+  BlacklistAddResponse,
 } from '@/types/telephony';
 import { useAuth } from '@/components/AuthContext';
 import CustomSelect from '@/components/CustomSelect';
@@ -30,6 +32,7 @@ import {
   Lock,
   Bot,
   Send,
+  Ban,
 } from 'lucide-react';
 
 const DAYS: { key: DayOfWeek; label: string; full: string }[] = [
@@ -365,6 +368,14 @@ export default function SettingsPage() {
   const [holidaysError, setHolidaysError] = useState<string | null>(null);
   const [holidaysSuccess, setHolidaysSuccess] = useState<string | null>(null);
 
+  const [blacklistNumbers, setBlacklistNumbers] = useState<string[]>([]);
+  const [blacklistInput, setBlacklistInput] = useState<string>('');
+  const [loadingBlacklist, setLoadingBlacklist] = useState<boolean>(true);
+  const [addingBlacklist, setAddingBlacklist] = useState<boolean>(false);
+  const [unblockingNumber, setUnblockingNumber] = useState<string | null>(null);
+  const [blacklistError, setBlacklistError] = useState<string | null>(null);
+  const [blacklistSuccess, setBlacklistSuccess] = useState<string | null>(null);
+
   const voiceBotSetting = useRemoteSetting<VoiceBotSettingsResponse>(canManage, {
     endpoint: '/api/settings/voice-bot',
     unavailable503Message: 'Настройка недоступна: нет связи с Asterisk (503)',
@@ -466,11 +477,40 @@ export default function SettingsPage() {
     }
   }, [canManage]);
 
+  // Загрузка заблокированных номеров
+  const fetchBlacklist = useCallback(async () => {
+    if (!canManage) return;
+    setLoadingBlacklist(true);
+    setBlacklistError(null);
+    try {
+      const res = await apiFetch('/api/settings/blacklist', { cache: 'no-store' });
+      if (res.status === 403) {
+        setBlacklistError('Нет доступа к списку заблокированных номеров');
+        return;
+      }
+      if (res.status === 503) {
+        setBlacklistError('Не удалось связаться с АТС');
+        return;
+      }
+      if (!res.ok) {
+        setBlacklistError(await extractApiError(res, `Ошибка загрузки чёрного списка (${res.status})`));
+        return;
+      }
+      const data: BlacklistListResponse = await res.json();
+      setBlacklistNumbers(Array.isArray(data.numbers) ? data.numbers : []);
+    } catch {
+      setBlacklistError('Не удалось связаться с АТС');
+    } finally {
+      setLoadingBlacklist(false);
+    }
+  }, [canManage]);
+
   useEffect(() => {
     if (!canManage) return;
     fetchSettings();
     fetchDepartments();
     fetchHolidays();
+    fetchBlacklist();
     voiceBotSetting.fetchState();
     callOutputsSetting.fetchState();
   }, [
@@ -478,6 +518,7 @@ export default function SettingsPage() {
     fetchSettings,
     fetchDepartments,
     fetchHolidays,
+    fetchBlacklist,
     voiceBotSetting.fetchState,
     callOutputsSetting.fetchState,
   ]);
@@ -597,6 +638,87 @@ export default function SettingsPage() {
     }
   };
 
+  // Блокировка номера (POST 200)
+  const handleBlockNumber = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = blacklistInput.trim();
+    if (!trimmed) {
+      setBlacklistError('Укажите полный телефонный номер');
+      return;
+    }
+
+    setAddingBlacklist(true);
+    setBlacklistError(null);
+    setBlacklistSuccess(null);
+
+    try {
+      const res = await apiFetch('/api/settings/blacklist', {
+        method: 'POST',
+        body: JSON.stringify({ number: trimmed }),
+      });
+
+      if (res.status === 422) {
+        setBlacklistError('Укажите полный телефонный номер');
+        return;
+      }
+      if (res.status === 503) {
+        setBlacklistError('Не удалось связаться с АТС');
+        return;
+      }
+      if (res.status === 403) {
+        setBlacklistError('Нет доступа для блокировки номеров');
+        return;
+      }
+      if (!res.ok) {
+        setBlacklistError(await extractApiError(res, `Ошибка блокировки (${res.status})`));
+        return;
+      }
+
+      const data: BlacklistAddResponse = await res.json();
+      setBlacklistInput('');
+      setBlacklistSuccess(`Номер ${data.number} заблокирован`);
+      await fetchBlacklist();
+      setTimeout(() => setBlacklistSuccess(null), 4000);
+    } catch {
+      setBlacklistError('Не удалось связаться с АТС');
+    } finally {
+      setAddingBlacklist(false);
+    }
+  };
+
+  // Разблокировка номера (DELETE 204)
+  const handleUnblockNumber = async (numberKey: string) => {
+    setUnblockingNumber(numberKey);
+    setBlacklistError(null);
+    setBlacklistSuccess(null);
+
+    try {
+      const res = await apiFetch(`/api/settings/blacklist/${encodeURIComponent(numberKey)}`, {
+        method: 'DELETE',
+      });
+
+      if (res.status === 503) {
+        setBlacklistError('Не удалось связаться с АТС');
+        return;
+      }
+      if (res.status === 403) {
+        setBlacklistError('Нет доступа для разблокировки номеров');
+        return;
+      }
+      if (res.status === 204 || res.ok) {
+        setBlacklistSuccess(`Номер ${numberKey} разблокирован`);
+        await fetchBlacklist();
+        setTimeout(() => setBlacklistSuccess(null), 4000);
+      } else {
+        setBlacklistError(await extractApiError(res, `Ошибка разблокировки (${res.status})`));
+      }
+    } catch {
+      setBlacklistError('Не удалось связаться с АТС');
+    } finally {
+      setUnblockingNumber(null);
+    }
+  };
+
   const formatHolidayDate = (dateStr: string) => {
     try {
       const [y, m, d] = dateStr.split('-');
@@ -632,6 +754,7 @@ export default function SettingsPage() {
         fetchSettings(),
         fetchDepartments(),
         fetchHolidays(),
+        fetchBlacklist(),
         voiceBotSetting.fetchState(),
         callOutputsSetting.fetchState(),
       ]);
@@ -657,6 +780,7 @@ export default function SettingsPage() {
             loading ||
             departmentsLoading ||
             loadingHolidays ||
+            loadingBlacklist ||
             voiceBotSetting.loading ||
             callOutputsSetting.loading ||
             manualRefreshing ||
@@ -669,6 +793,7 @@ export default function SettingsPage() {
               loading ||
               departmentsLoading ||
               loadingHolidays ||
+              loadingBlacklist ||
               voiceBotSetting.loading ||
               callOutputsSetting.loading ||
               manualRefreshing
@@ -1265,6 +1390,114 @@ export default function SettingsPage() {
                           <RefreshCw size={14} className="animate-spin" />
                         ) : (
                           <Trash2 size={14} />
+                        )}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Заблокированные номера */}
+          <div className="card">
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14 }}>
+              <Ban size={18} style={{ color: 'var(--miss)' }} />
+              <h3 style={{ fontSize: 15, fontWeight: 600, color: 'var(--dark)' }}>
+                Заблокированные номера
+              </h3>
+            </div>
+
+            <p style={{ fontSize: 12, color: 'var(--muted)', lineHeight: 1.4, marginBottom: 16 }}>
+              Блокировка применяется к новым входящим звонкам сразу после сохранения.
+            </p>
+
+            <form onSubmit={handleBlockNumber} style={{ marginBottom: 16 }}>
+              <label style={{ display: 'block', fontSize: 12, fontWeight: 500, color: 'var(--muted)', marginBottom: 6 }}>
+                Номер телефона для блокировки:
+              </label>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <input
+                  type="text"
+                  placeholder="+375 (29) 123-45-67"
+                  value={blacklistInput}
+                  onChange={(e) => setBlacklistInput(e.target.value)}
+                  disabled={addingBlacklist}
+                  style={{
+                    flex: 1,
+                    padding: '9px 12px',
+                    borderRadius: 10,
+                    border: '1px solid var(--border)',
+                    background: 'var(--card)',
+                    color: 'var(--dark)',
+                    fontSize: 13,
+                  }}
+                />
+                <button
+                  type="submit"
+                  className="btn btn-primary"
+                  style={{ padding: '8px 14px', flexShrink: 0 }}
+                  disabled={addingBlacklist || !blacklistInput.trim()}
+                >
+                  {addingBlacklist ? <RefreshCw size={14} className="animate-spin" /> : <Ban size={14} />}
+                  {' '}Заблокировать
+                </button>
+              </div>
+            </form>
+
+            {blacklistSuccess && (
+              <div style={{ padding: '10px 14px', borderRadius: 8, background: 'rgba(34,197,94,0.1)', color: 'var(--out)', fontSize: 12, marginBottom: 14 }}>
+                {blacklistSuccess}
+              </div>
+            )}
+            {blacklistError && (
+              <div style={{ padding: '10px 14px', borderRadius: 8, background: 'rgba(239,68,68,0.1)', color: 'var(--miss)', fontSize: 12, marginBottom: 14 }}>
+                {blacklistError}
+              </div>
+            )}
+
+            <div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+                <span style={{ fontSize: 12, fontWeight: 600, color: 'var(--dark)' }}>
+                  Заблокированные ({blacklistNumbers.length}):
+                </span>
+                {loadingBlacklist && <RefreshCw size={12} className="animate-spin" style={{ color: 'var(--muted)' }} />}
+              </div>
+
+              {blacklistNumbers.length === 0 ? (
+                <div style={{ textAlign: 'center', padding: '20px 0', color: 'var(--muted)', fontSize: 13 }}>
+                  Заблокированных номеров нет
+                </div>
+              ) : (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  {blacklistNumbers.map((num) => (
+                    <div
+                      key={num}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: 10,
+                        padding: '10px 12px',
+                        borderRadius: 8,
+                        border: '1px solid var(--border)',
+                        background: 'var(--card)',
+                      }}
+                    >
+                      <b style={{ fontSize: 13, color: 'var(--dark)', fontVariantNumeric: 'tabular-nums' }}>
+                        {num}
+                      </b>
+                      <button
+                        type="button"
+                        onClick={() => handleUnblockNumber(num)}
+                        className="btn"
+                        style={{ padding: '5px 10px', fontSize: 12, color: 'var(--miss)' }}
+                        disabled={unblockingNumber === num}
+                      >
+                        {unblockingNumber === num ? (
+                          <RefreshCw size={13} className="animate-spin" />
+                        ) : (
+                          'Разблокировать'
                         )}
                       </button>
                     </div>

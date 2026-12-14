@@ -283,6 +283,14 @@ export type HolidaysResponse = {
   dates: string[];
 };
 
+export type BlacklistListResponse = {
+  numbers: string[];
+};
+
+export type BlacklistAddResponse = {
+  number: string;
+};
+
 export type VoiceBotMode = 'always' | 'afterhours' | 'off';
 
 export type VoiceBotSettingsResponse = {

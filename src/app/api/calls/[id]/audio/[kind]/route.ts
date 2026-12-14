@@ -48,6 +48,12 @@ export async function GET(
     const contentLength = backendRes.headers.get('Content-Length');
     if (contentLength) responseHeaders.set('Content-Length', contentLength);
 
+    const etag = backendRes.headers.get('ETag');
+    if (etag) responseHeaders.set('ETag', etag);
+
+    const lastModified = backendRes.headers.get('Last-Modified');
+    if (lastModified) responseHeaders.set('Last-Modified', lastModified);
+
     return new NextResponse(backendRes.body, {
       status: backendRes.status,
       headers: responseHeaders,

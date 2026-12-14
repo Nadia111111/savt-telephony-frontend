@@ -133,7 +133,7 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
 
   const { hasRole } = useAuth();
   const canManage = hasRole('manager', 'admin');
-  const { playCall } = useAudioPlayer();
+  const { playCall, currentCall, audioKind, audioError } = useAudioPlayer();
   const { loadingCallId, modalState: contactsModalState, closeModal: closeContactsModal, lookupCallContacts } = useCallContactsLookup();
 
   const fetchCallDetail = async (id: number) => {
@@ -503,12 +503,12 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
                     className="btn btn-primary"
                     onClick={() => playCall(detail, 'mix')}
                   >
-                    <Play size={14} /> Общая запись (Mix)
+                    <Play size={14} /> Весь звонок
                   </button>
                 )}
                 {detail.has_recording && (
                   <button
-                    className="btn"
+                    className={`btn ${currentCall?.id === detail.id && audioKind === 'client' ? 'btn-primary' : ''}`}
                     onClick={() => playCall(detail, 'client')}
                   >
                     <Play size={14} /> Дорожка клиента
@@ -516,7 +516,7 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
                 )}
                 {detail.has_recording && (
                   <button
-                    className="btn"
+                    className={`btn ${currentCall?.id === detail.id && audioKind === 'staff' ? 'btn-primary' : ''}`}
                     onClick={() => playCall(detail, 'staff')}
                   >
                     <Play size={14} /> Ася / АТС / сотрудник
@@ -536,6 +536,11 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
                   </span>
                 )}
               </div>
+              {currentCall?.id === detail.id && audioError && (
+                <div style={{ color: 'var(--miss)', fontSize: 12, marginTop: 8, display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <AlertCircle size={14} /> {audioError}
+                </div>
+              )}
             </div>
 
             {/* Выжимка */}

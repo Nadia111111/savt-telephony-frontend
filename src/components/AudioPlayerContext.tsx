@@ -67,6 +67,7 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     const handleError = () => {
       setAudioError('Запись недоступна');
       setIsPlaying(false);
+      setDuration(0);
     };
     const handlePlay = () => setIsPlaying(true);
     const handlePause = () => setIsPlaying(false);
@@ -94,8 +95,11 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     setAudioKindState(selectedKind);
     setAudioError(null);
     setCurrentTime(0);
+    setDuration(0);
 
     if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.currentTime = 0;
       audioRef.current.src = `/api/calls/${call.id}/audio/${selectedKind}`;
       audioRef.current.playbackRate = playbackRate;
       audioRef.current.load();
@@ -136,8 +140,12 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     if (!currentCall) return;
     setAudioKindState(kind);
     setAudioError(null);
+    setCurrentTime(0);
+    setDuration(0);
     if (audioRef.current) {
       const wasPlaying = isPlaying;
+      audioRef.current.pause();
+      audioRef.current.currentTime = 0;
       audioRef.current.src = `/api/calls/${currentCall.id}/audio/${kind}`;
       audioRef.current.load();
       if (wasPlaying) {
