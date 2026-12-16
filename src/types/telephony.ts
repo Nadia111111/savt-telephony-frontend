@@ -342,3 +342,37 @@ export type PeriodsResponse = {
   timezone: string;
   items: PeriodItem[];
 };
+
+/* ============ МОНИТОРИНГ СИСТЕМЫ (ADMIN) ============ */
+export type SipTrunkStatusItem = {
+  name: string;
+  status: string;
+  server_uri?: string | null;
+};
+
+export type SystemDiskStatus = {
+  path: string;
+  available: boolean;
+  total_bytes: number;
+  free_bytes: number;
+  used_percent: number;
+};
+
+export type SystemQueuesStatus = {
+  transcription_pending: number;
+  transcription_failed: number;
+  summary_failed: number;
+  bitrix_failed: number;
+  bitrix_uncertain: number;
+};
+
+export type SystemStatusResponse = {
+  status: 'ok' | 'degraded' | string;
+  db: 'ok' | 'down' | string;
+  ami: 'connected' | 'disconnected' | 'disabled' | string;
+  sip_trunks_status: 'ok' | 'degraded' | 'unknown' | string;
+  sip_trunks: SipTrunkStatusItem[];
+  workers: Record<string, 'running' | 'stopped' | 'failed' | string>;
+  disk: SystemDiskStatus;
+  queues: SystemQueuesStatus | null;
+};

@@ -64,6 +64,8 @@ export default function Topbar() {
         return 'Настройки';
       case '/users':
         return 'Пользователи';
+      case '/system':
+        return 'Состояние системы';
       default:
         return 'Телефония';
     }

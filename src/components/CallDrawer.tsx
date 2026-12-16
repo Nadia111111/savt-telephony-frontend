@@ -132,9 +132,13 @@ function isCallStillProcessing(d: CallDetail): boolean {
     IN_PROGRESS_STATUSES.has(d.transcription_status || '') ||
     IN_PROGRESS_STATUSES.has(d.full_transcription_status || '') ||
     d.summary_status === 'pending' ||
-    d.bitrix_routing_status === 'pending'
+    d.bitrix_routing_status === 'pending' ||
+    Boolean(d.bitrix_deliveries?.some((del) => del.status === 'pending' || del.status === 'sending'))
   );
 }
+
+type RetrySection = 'transcription' | 'summary' | 'bitrix';
+type SpeakerFilter = 'all' | 'client' | 'staff';
 
 export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
   const [detail, setDetail] = useState<CallDetail | null>(null);
@@ -143,8 +147,13 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
   const [botDiagnosticsOpen, setBotDiagnosticsOpen] = useState(false);
   const [callOutputsEnabled, setCallOutputsEnabled] = useState<boolean | null>(null);
   const [transcriptView, setTranscriptView] = useState<'short' | 'full'>('short');
-  const [retranscribing, setRetranscribing] = useState(false);
-  const [retranscribeError, setRetranscribeError] = useState<string | null>(null);
+  const [speakerFilter, setSpeakerFilter] = useState<SpeakerFilter>('all');
+  const [activeRetryKey, setActiveRetryKey] = useState<string | null>(null);
+  const [retryErrors, setRetryErrors] = useState<Record<RetrySection, string | null>>({
+    transcription: null,
+    summary: null,
+    bitrix: null,
+  });
 
   const { hasRole } = useAuth();
   const canManage = hasRole('manager', 'admin');
@@ -176,8 +185,9 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
   useEffect(() => {
     setBotDiagnosticsOpen(false);
     setTranscriptView('short');
-    setRetranscribing(false);
-    setRetranscribeError(null);
+    setSpeakerFilter('all');
+    setActiveRetryKey(null);
+    setRetryErrors({ transcription: null, summary: null, bitrix: null });
 
     if (!callId) {
       setDetail(null);
@@ -221,39 +231,54 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
 
   if (!callId) return null;
 
-  const handleRetranscribeVoicemail = async () => {
-    if (!detail || retranscribing) return;
-    setRetranscribing(true);
-    setRetranscribeError(null);
+  const runRetryAction = async ({
+    section,
+    key,
+    endpoint,
+    fallback409,
+    fallbackError,
+    onAccepted,
+  }: {
+    section: RetrySection;
+    key: string;
+    endpoint: string;
+    fallback409: string;
+    fallbackError: string;
+    onAccepted?: () => void;
+  }) => {
+    if (!detail || activeRetryKey) return;
+    setActiveRetryKey(key);
+    setRetryErrors((prev) => ({ ...prev, [section]: null }));
 
     try {
-      const res = await apiFetch(`/api/calls/${detail.id}/retranscribe-voicemail`, {
-        method: 'POST',
-      });
+      const res = await apiFetch(endpoint, { method: 'POST' });
 
       if (res.status === 409) {
-        setRetranscribeError(
-          await extractApiError(res, 'Полная расшифровка недоступна для этого звонка')
-        );
+        const msg = await extractApiError(res, fallback409);
+        setRetryErrors((prev) => ({ ...prev, [section]: msg }));
+        return;
+      }
+      if (res.status === 404) {
+        const msg = await extractApiError(res, 'Задача не найдена');
+        setRetryErrors((prev) => ({ ...prev, [section]: msg }));
         return;
       }
       if (res.status === 403) {
-        setRetranscribeError('Нет доступа для запуска полной расшифровки');
+        setRetryErrors((prev) => ({ ...prev, [section]: 'Нет прав для запуска операции' }));
         return;
       }
       if (!res.ok && res.status !== 204) {
-        setRetranscribeError(
-          await extractApiError(res, `Ошибка запуска расшифровки (${res.status})`)
-        );
+        const msg = await extractApiError(res, `${fallbackError} (${res.status})`);
+        setRetryErrors((prev) => ({ ...prev, [section]: msg }));
         return;
       }
 
-      setTranscriptView('full');
+      onAccepted?.();
       await fetchCallDetail(detail.id);
     } catch {
-      setRetranscribeError('Не удалось запустить полную расшифровку');
+      setRetryErrors((prev) => ({ ...prev, [section]: fallbackError }));
     } finally {
-      setRetranscribing(false);
+      setActiveRetryKey(null);
     }
   };
 
@@ -279,6 +304,26 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
       (detail.voicemail_left === true || detail.has_message) &&
       detail.has_recording &&
       (detail.full_transcription_status == null || detail.full_transcription_status === 'failed')
+  );
+  const canRetryTranscription = Boolean(
+    canManage &&
+      detail &&
+      activeTranscriptMode === 'short' &&
+      (detail.transcription_status === 'failed' || detail.transcription_status === 'completed')
+  );
+  const canRetrySummary = Boolean(
+    canManage &&
+      detail &&
+      (detail.summary_status === 'failed' ||
+        (detail.summary_status === 'completed' && Boolean(detail.transcript?.trim())))
+  );
+  const hasFailedBitrix = Boolean(
+    detail &&
+      (detail.bitrix_routing_status === 'failed' ||
+        detail.bitrix_deliveries?.some((del) => del.status === 'failed'))
+  );
+  const hasUncertainBitrix = Boolean(
+    detail && detail.bitrix_deliveries?.some((del) => del.status === 'uncertain')
   );
 
   const renderTranscriptSectionBody = (
@@ -321,25 +366,62 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
           </div>
         );
       }
+
+      const filteredLines = parsed.lines.filter((line) => {
+        if (speakerFilter === 'all') return true;
+        const isClient = line.speaker.toLowerCase().includes('клиент');
+        return speakerFilter === 'client' ? isClient : !isClient;
+      });
+
       return (
-        <div className="chat-transcript">
-          {parsed.lines.map((line) => {
-            const isClient = line.speaker.toLowerCase().includes('клиент');
-            return (
-              <div
-                key={line.id}
-                className={`chat-bubble ${isClient ? 'client' : 'staff'}`}
+        <div>
+          <div className="chips" style={{ marginBottom: 10 }}>
+            {[
+              { id: 'all' as SpeakerFilter, label: 'Весь диалог' },
+              { id: 'client' as SpeakerFilter, label: 'Только клиент' },
+              { id: 'staff' as SpeakerFilter, label: 'Сотрудник / Ася / АТС' },
+            ].map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                className={`chip ${speakerFilter === opt.id ? 'active' : ''}`}
+                style={{
+                  padding: '5px 10px',
+                  fontSize: 12,
+                  border: speakerFilter === opt.id ? 'none' : undefined,
+                }}
+                onClick={() => setSpeakerFilter(opt.id)}
               >
-                {(line.time || line.speaker) && (
-                  <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--muted)', marginBottom: 2 }}>
-                    {line.time && <span className="chat-time">{line.time} </span>}
-                    {line.speaker}
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          {filteredLines.length === 0 ? (
+            <div className="summary-card" style={{ color: 'var(--muted)' }}>
+              Реплик выбранной стороны нет.
+            </div>
+          ) : (
+            <div className="chat-transcript">
+              {filteredLines.map((line) => {
+                const isClient = line.speaker.toLowerCase().includes('клиент');
+                return (
+                  <div
+                    key={line.id}
+                    className={`chat-bubble ${isClient ? 'client' : 'staff'}`}
+                  >
+                    {(line.time || line.speaker) && (
+                      <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--muted)', marginBottom: 2 }}>
+                        {line.time && <span className="chat-time">{line.time} </span>}
+                        {line.speaker}
+                      </div>
+                    )}
+                    <div>{line.text}</div>
                   </div>
-                )}
-                <div>{line.text}</div>
-              </div>
-            );
-          })}
+                );
+              })}
+            </div>
+          )}
         </div>
       );
     }
@@ -674,17 +756,66 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
 
             {/* Выжимка */}
             <div className="detail-section">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                 <h3><Bot size={18} /> Выжимка</h3>
-                {detail.summary_status === 'completed' && <span className="badge badge-success">Готово</span>}
-                {detail.summary_status === 'pending' && (
-                  <span className="badge badge-warning">
-                    {canManage && callOutputsEnabled === false ? 'Приостановлено' : 'Обработка...'}
-                  </span>
-                )}
-                {detail.summary_status === 'skipped' && <span className="badge badge-neutral">Пропущено</span>}
-                {detail.summary_status === 'failed' && <span className="badge badge-danger">Ошибка</span>}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  {canRetrySummary && (
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ padding: '4px 10px', fontSize: 12 }}
+                      disabled={!!activeRetryKey}
+                      onClick={() =>
+                        runRetryAction({
+                          section: 'summary',
+                          key: 'summary',
+                          endpoint: `/api/calls/${detail.id}/retry-summary`,
+                          fallback409: 'Не удалось перезапустить генерацию выжимки',
+                          fallbackError: 'Ошибка перезапуска выжимки',
+                        })
+                      }
+                    >
+                      {activeRetryKey === 'summary' ? (
+                        <>
+                          <RefreshCw size={12} className="animate-spin" /> Запуск...
+                        </>
+                      ) : detail.summary_status === 'failed' ? (
+                        'Повторить выжимку'
+                      ) : (
+                        'Пересобрать выжимку'
+                      )}
+                    </button>
+                  )}
+                  {detail.summary_status === 'completed' && <span className="badge badge-success">Готово</span>}
+                  {detail.summary_status === 'pending' && (
+                    <span className="badge badge-warning">
+                      {canManage && callOutputsEnabled === false ? 'Приостановлено' : 'Обработка...'}
+                    </span>
+                  )}
+                  {detail.summary_status === 'skipped' && <span className="badge badge-neutral">Пропущено</span>}
+                  {detail.summary_status === 'failed' && <span className="badge badge-danger">Ошибка</span>}
+                </div>
               </div>
+
+              {retryErrors.summary && (
+                <div
+                  style={{
+                    marginBottom: 10,
+                    padding: '8px 12px',
+                    borderRadius: 8,
+                    background: 'rgba(239, 68, 68, 0.08)',
+                    border: '1px solid rgba(239, 68, 68, 0.25)',
+                    color: 'var(--miss)',
+                    fontSize: 12,
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                  }}
+                >
+                  <AlertCircle size={14} style={{ flexShrink: 0 }} />
+                  <span>{retryErrors.summary}</span>
+                </div>
+              )}
 
               {detail.summary ? (
                 <div className="summary-card">
@@ -777,7 +908,7 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
                 })()}
               </div>
 
-              {(hasFullSwitcher || canRetranscribeVoicemail) && (
+              {(hasFullSwitcher || canRetranscribeVoicemail || canRetryTranscription) && (
                 <div
                   style={{
                     display: 'flex',
@@ -809,25 +940,67 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
                     </div>
                   )}
 
-                  {canRetranscribeVoicemail && (
-                    <button
-                      type="button"
-                      className="btn"
-                      style={{ padding: '6px 12px', fontSize: 12 }}
-                      disabled={retranscribing}
-                      onClick={handleRetranscribeVoicemail}
-                    >
-                      {retranscribing ? (
-                        <>
-                          <RefreshCw size={13} className="animate-spin" /> Запуск...
-                        </>
-                      ) : detail.full_transcription_status === 'failed' ? (
-                        'Повторить полную расшифровку'
-                      ) : (
-                        'Расшифровать весь звонок'
-                      )}
-                    </button>
-                  )}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginLeft: 'auto' }}>
+                    {canRetryTranscription && (
+                      <button
+                        type="button"
+                        className="btn"
+                        style={{ padding: '6px 12px', fontSize: 12 }}
+                        disabled={!!activeRetryKey}
+                        onClick={() => {
+                          const isCompleted = detail.transcription_status === 'completed';
+                          runRetryAction({
+                            section: 'transcription',
+                            key: isCompleted ? 'transcription-reset' : 'transcription',
+                            endpoint: isCompleted
+                              ? `/api/calls/${detail.id}/retry-transcription?reset_text=true`
+                              : `/api/calls/${detail.id}/retry-transcription`,
+                            fallback409: 'Невозможно перезапустить расшифровку',
+                            fallbackError: 'Ошибка перезапуска расшифровки',
+                          });
+                        }}
+                      >
+                        {activeRetryKey === 'transcription' || activeRetryKey === 'transcription-reset' ? (
+                          <>
+                            <RefreshCw size={13} className="animate-spin" /> Запуск...
+                          </>
+                        ) : detail.transcription_status === 'failed' ? (
+                          'Повторить расшифровку'
+                        ) : (
+                          'Перерасшифровать заново'
+                        )}
+                      </button>
+                    )}
+
+                    {canRetranscribeVoicemail && (
+                      <button
+                        type="button"
+                        className="btn"
+                        style={{ padding: '6px 12px', fontSize: 12 }}
+                        disabled={!!activeRetryKey}
+                        onClick={() =>
+                          runRetryAction({
+                            section: 'transcription',
+                            key: 'retranscribe-voicemail',
+                            endpoint: `/api/calls/${detail.id}/retranscribe-voicemail`,
+                            fallback409: 'Полная расшифровка недоступна для этого звонка',
+                            fallbackError: 'Не удалось запустить полную расшифровку',
+                            onAccepted: () => setTranscriptView('full'),
+                          })
+                        }
+                      >
+                        {activeRetryKey === 'retranscribe-voicemail' ? (
+                          <>
+                            <RefreshCw size={13} className="animate-spin" /> Запуск...
+                          </>
+                        ) : detail.full_transcription_status === 'failed' ? (
+                          'Повторить полную расшифровку'
+                        ) : (
+                          'Расшифровать весь звонок'
+                        )}
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
 
@@ -839,7 +1012,7 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
                 </p>
               )}
 
-              {retranscribeError && (
+              {retryErrors.transcription && (
                 <div
                   style={{
                     marginBottom: 10,
@@ -855,7 +1028,7 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
                   }}
                 >
                   <AlertCircle size={14} style={{ flexShrink: 0 }} />
-                  <span>{retranscribeError}</span>
+                  <span>{retryErrors.transcription}</span>
                 </div>
               )}
 
@@ -876,12 +1049,103 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
 
             {/* Доставка в Bitrix24 */}
             <div className="detail-section">
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                 <h3><Send size={18} /> Доставка в Bitrix24</h3>
-                {detail.bitrix_routing_status === 'resolved' && <span className="badge badge-success">Маршрут найден</span>}
-                {detail.bitrix_routing_status === 'failed' && <span className="badge badge-danger">Ошибка</span>}
-                {detail.bitrix_routing_status === 'skipped' && <span className="badge badge-neutral">Адресаты не найдены</span>}
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  {canManage && hasFailedBitrix && (
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ padding: '4px 10px', fontSize: 12 }}
+                      disabled={!!activeRetryKey}
+                      onClick={() =>
+                        runRetryAction({
+                          section: 'bitrix',
+                          key: 'bitrix',
+                          endpoint: `/api/calls/${detail.id}/retry-bitrix`,
+                          fallback409: 'Нет сбойных доставок для повтора',
+                          fallbackError: 'Ошибка перезапуска доставки в Bitrix24',
+                        })
+                      }
+                    >
+                      {activeRetryKey === 'bitrix' ? (
+                        <>
+                          <RefreshCw size={12} className="animate-spin" /> Запуск...
+                        </>
+                      ) : (
+                        'Повторить доставку'
+                      )}
+                    </button>
+                  )}
+                  {detail.bitrix_routing_status === 'resolved' && <span className="badge badge-success">Маршрут найден</span>}
+                  {detail.bitrix_routing_status === 'failed' && <span className="badge badge-danger">Ошибка</span>}
+                  {detail.bitrix_routing_status === 'skipped' && <span className="badge badge-neutral">Адресаты не найдены</span>}
+                </div>
               </div>
+
+              {canManage && hasUncertainBitrix && (
+                <div
+                  style={{
+                    marginBottom: 10,
+                    padding: '10px 12px',
+                    borderRadius: 10,
+                    background: 'rgba(245, 158, 11, 0.1)',
+                    border: '1px solid rgba(245, 158, 11, 0.35)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
+                  }}
+                >
+                  <div style={{ fontSize: 12, color: 'var(--wait)', lineHeight: 1.45 }}>
+                    Есть доставки со статусом «Доставка не подтверждена». Перед повторной отправкой обязательно проверьте диалог и карточку в Bitrix24, чтобы не продублировать сообщение.
+                  </div>
+                  <div>
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ padding: '5px 12px', fontSize: 12, borderColor: 'rgba(245, 158, 11, 0.5)', color: 'var(--wait)' }}
+                      disabled={!!activeRetryKey}
+                      onClick={() =>
+                        runRetryAction({
+                          section: 'bitrix',
+                          key: 'bitrix-uncertain',
+                          endpoint: `/api/calls/${detail.id}/retry-bitrix?include_uncertain=true`,
+                          fallback409: 'Нечего повторно отправлять в Bitrix24',
+                          fallbackError: 'Ошибка повторной отправки в Bitrix24',
+                        })
+                      }
+                    >
+                      {activeRetryKey === 'bitrix-uncertain' ? (
+                        <>
+                          <RefreshCw size={12} className="animate-spin" /> Запуск...
+                        </>
+                      ) : (
+                        'Повторить неподтверждённые'
+                      )}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {retryErrors.bitrix && (
+                <div
+                  style={{
+                    marginBottom: 10,
+                    padding: '8px 12px',
+                    borderRadius: 8,
+                    background: 'rgba(239, 68, 68, 0.08)',
+                    border: '1px solid rgba(239, 68, 68, 0.25)',
+                    color: 'var(--miss)',
+                    fontSize: 12,
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 6,
+                  }}
+                >
+                  <AlertCircle size={14} style={{ flexShrink: 0 }} />
+                  <span>{retryErrors.bitrix}</span>
+                </div>
+              )}
 
               {detail.bitrix_deliveries && detail.bitrix_deliveries.length > 0 ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>

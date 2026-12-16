@@ -133,6 +133,8 @@ export default function HistoryPage() {
   const [sector, setSector] = useState<string>('');
   const [searchCaller, setSearchCaller] = useState<string>('');
   const [debouncedCaller, setDebouncedCaller] = useState<string>('');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [debouncedQuery, setDebouncedQuery] = useState<string>('');
   const [pageOffset, setPageOffset] = useState<number>(0);
   const pageSize = 50;
   const abortRef = useRef<AbortController | null>(null);
@@ -150,6 +152,14 @@ export default function HistoryPage() {
     }, 300);
     return () => clearTimeout(timer);
   }, [searchCaller]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedQuery(searchQuery.trim().slice(0, 200));
+      setPageOffset(0);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
 
   useEffect(() => {
     if (
@@ -217,6 +227,10 @@ export default function HistoryPage() {
       params.delete('caller');
     }
 
+    if (debouncedQuery) {
+      params.set('q', debouncedQuery);
+    }
+
     try {
       const res = await apiFetch(`/api/calls?${params.toString()}`, {
         signal: controller.signal,
@@ -242,6 +256,7 @@ export default function HistoryPage() {
       if (sector) countsParams.set('sector', sector);
       if (debouncedCaller) countsParams.set('caller', debouncedCaller);
       else countsParams.delete('caller');
+      if (debouncedQuery) countsParams.set('q', debouncedQuery);
 
       const countsRes = await apiFetch(`/api/calls/counts?${countsParams.toString()}`, {
         signal: controller.signal,
@@ -262,7 +277,7 @@ export default function HistoryPage() {
         setLoading(false);
       }
     }
-  }, [typeTab, voicemailFilter, selectedPeriod.date_from, selectedPeriod.date_to, sector, debouncedCaller, pageOffset]);
+  }, [typeTab, voicemailFilter, selectedPeriod.date_from, selectedPeriod.date_to, sector, debouncedCaller, debouncedQuery, pageOffset]);
 
   useEffect(() => {
     fetchCalls();
@@ -275,6 +290,8 @@ export default function HistoryPage() {
     setSector('');
     setSearchCaller('');
     setDebouncedCaller('');
+    setSearchQuery('');
+    setDebouncedQuery('');
     setPageOffset(0);
   };
 
@@ -424,7 +441,27 @@ export default function HistoryPage() {
           )}
 
           <div className="field" style={{ marginLeft: 'auto' }}>
-            <div className="search">
+            <label>По разговору / выжимке</label>
+            <div className="search" style={{ marginLeft: 0 }}>
+              <input
+                placeholder="Слова, тема, сделка..."
+                maxLength={200}
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    setDebouncedQuery(searchQuery.trim().slice(0, 200));
+                    setPageOffset(0);
+                  }
+                }}
+              />
+              <Search size={16} />
+            </div>
+          </div>
+
+          <div className="field">
+            <label>По номеру клиента</label>
+            <div className="search" style={{ marginLeft: 0 }}>
               <input
                 placeholder="Поиск по номеру..."
                 value={searchCaller}
