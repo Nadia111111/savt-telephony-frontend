@@ -7,6 +7,7 @@ import { useAuth } from './AuthContext';
 import { formatDuration, formatDateTimeFull, formatTime } from '@/lib/date-utils';
 import { getEmployeeLabel } from '@/lib/departments-filter';
 import { apiFetch, extractApiError } from '@/lib/api-client';
+import { exportSingleCall, CallExportFormat } from '@/lib/call-export';
 import { BitrixContactsModal, useCallContactsLookup } from './BitrixContactsModal';
 import {
   X,
@@ -22,6 +23,7 @@ import {
   ChevronUp,
   Search,
   ExternalLink,
+  Download,
 } from 'lucide-react';
 
 interface CallDrawerProps {
@@ -149,6 +151,8 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
   const [transcriptView, setTranscriptView] = useState<'short' | 'full'>('short');
   const [speakerFilter, setSpeakerFilter] = useState<SpeakerFilter>('all');
   const [activeRetryKey, setActiveRetryKey] = useState<string | null>(null);
+  const [exportingFormat, setExportingFormat] = useState<CallExportFormat | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
   const [retryErrors, setRetryErrors] = useState<Record<RetrySection, string | null>>({
     transcription: null,
     summary: null,
@@ -187,6 +191,8 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
     setTranscriptView('short');
     setSpeakerFilter('all');
     setActiveRetryKey(null);
+    setExportingFormat(null);
+    setExportError(null);
     setRetryErrors({ transcription: null, summary: null, bitrix: null });
 
     if (!callId) {
@@ -468,10 +474,71 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
                 {' '}· {startedAtFormatted}
               </p>
             </div>
-          <button className="close-btn" onClick={onClose} title="Закрыть">
-            <X size={18} />
-          </button>
-        </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+              {(['txt', 'json'] as CallExportFormat[]).map((fmt) => (
+                <button
+                  key={fmt}
+                  type="button"
+                  className="btn"
+                  style={{ padding: '6px 10px', fontSize: 12 }}
+                  disabled={!!exportingFormat || (loading && !detail)}
+                  title={`Скачать карточку звонка (${fmt.toUpperCase()})`}
+                  onClick={async () => {
+                    if (!callId || exportingFormat) return;
+                    setExportingFormat(fmt);
+                    setExportError(null);
+                    try {
+                      await exportSingleCall(callId, fmt);
+                    } catch (err: any) {
+                      setExportError(err?.message || 'Не удалось скачать файл экспорта');
+                    } finally {
+                      setExportingFormat(null);
+                    }
+                  }}
+                >
+                  {exportingFormat === fmt ? (
+                    <RefreshCw size={13} className="animate-spin" />
+                  ) : (
+                    <Download size={13} />
+                  )}
+                  {fmt.toUpperCase()}
+                </button>
+              ))}
+              <button className="close-btn" onClick={onClose} title="Закрыть">
+                <X size={18} />
+              </button>
+            </div>
+          </div>
+
+          {exportError && (
+            <div
+              style={{
+                padding: '10px 12px',
+                borderRadius: 8,
+                background: 'rgba(239, 68, 68, 0.1)',
+                border: '1px solid rgba(239, 68, 68, 0.3)',
+                color: 'var(--miss)',
+                fontSize: 12,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 8,
+              }}
+            >
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <AlertCircle size={14} style={{ flexShrink: 0 }} />
+                {exportError}
+              </span>
+              <button
+                type="button"
+                className="btn"
+                style={{ padding: '2px 6px', fontSize: 11, border: 'none' }}
+                onClick={() => setExportError(null)}
+              >
+                <X size={13} />
+              </button>
+            </div>
+          )}
 
         {loading && !detail && (
           <div style={{ textAlign: 'center', padding: '40px 0', color: 'var(--muted)' }}>

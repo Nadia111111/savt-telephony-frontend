@@ -6,11 +6,12 @@ import { formatDayHeader, formatTime, formatDuration } from '@/lib/date-utils';
 import { useStatisticsPeriods } from '@/lib/periods';
 import { useDepartmentFilterOptions, getEmployeeLabel } from '@/lib/departments-filter';
 import { apiFetch, extractApiError } from '@/lib/api-client';
+import { exportCallsBatch, CallExportFormat } from '@/lib/call-export';
 import { useAudioPlayer } from '@/components/AudioPlayerContext';
 import CallDrawer from '@/components/CallDrawer';
 import CustomSelect from '@/components/CustomSelect';
 import { BitrixContactsModal, useCallContactsLookup } from '@/components/BitrixContactsModal';
-import { ArrowDownLeft, ArrowUpRight, ArrowDownRight, Play, Volume2, Search, Filter, AlertCircle, RefreshCw, ChevronLeft, ChevronRight } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, ArrowDownRight, Play, Volume2, Search, Filter, AlertCircle, RefreshCw, ChevronLeft, ChevronRight, Download, X } from 'lucide-react';
 
 const MOCK_CALLS: CallListItem[] = [
   {
@@ -191,6 +192,9 @@ export default function HistoryPage() {
   const [manualRefreshing, setManualRefreshing] = useState<boolean>(false);
   const [backendError, setBackendError] = useState<string | null>(null);
   const [selectedCallId, setSelectedCallId] = useState<number | null>(null);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [exportingFormat, setExportingFormat] = useState<CallExportFormat | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
 
   const { playCall, currentCall } = useAudioPlayer();
   const { loadingCallId, modalState: contactsModalState, closeModal: closeContactsModal, lookupCallContacts } = useCallContactsLookup();
@@ -293,6 +297,54 @@ export default function HistoryPage() {
     setSearchQuery('');
     setDebouncedQuery('');
     setPageOffset(0);
+    setSelectedIds([]);
+  };
+
+  const visibleCallIds = useMemo(() => calls.map((c) => c.id), [calls]);
+  const allVisibleSelected =
+    visibleCallIds.length > 0 && visibleCallIds.every((id) => selectedIds.includes(id));
+
+  const toggleSelectCall = (callId: number) => {
+    setSelectedIds((prev) =>
+      prev.includes(callId) ? prev.filter((id) => id !== callId) : [...prev, callId]
+    );
+  };
+
+  const toggleSelectAllVisible = () => {
+    if (allVisibleSelected) {
+      setSelectedIds((prev) => prev.filter((id) => !visibleCallIds.includes(id)));
+    } else {
+      setSelectedIds((prev) => Array.from(new Set([...prev, ...visibleCallIds])));
+    }
+  };
+
+  const handleBatchExport = async (format: CallExportFormat) => {
+    if (exportingFormat) return;
+    setExportingFormat(format);
+    setExportError(null);
+    try {
+      await exportCallsBatch({
+        format,
+        ids: selectedIds.length > 0 ? selectedIds : undefined,
+        filters:
+          selectedIds.length === 0
+            ? {
+                tab: typeTab,
+                voicemail: typeTab === 'missed' ? voicemailFilter : undefined,
+                sector,
+                caller: debouncedCaller,
+                q: debouncedQuery,
+                dateFrom: selectedPeriod.date_from,
+                dateTo: selectedPeriod.date_to,
+                limit: 100,
+              }
+            : undefined,
+      });
+    } catch (err: any) {
+      setExportError(err?.message || 'Не удалось выгрузить звонки');
+    } finally {
+      setExportingFormat(null);
+    }
   };
 
   // Группировка звонков по дням недели
@@ -312,32 +364,97 @@ export default function HistoryPage() {
 
   return (
     <div>
-      {/* Верхний заголовок-таб и кнопка обновления */}
-      <div className="tabs" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+      {/* Верхний заголовок-таб, экспорт и кнопка обновления */}
+      <div className="tabs" style={{ justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
         <button
           className="tab active"
           onClick={() => setPageOffset(0)}
         >
           Внешние звонки
         </button>
-        <button
-          type="button"
-          className="btn"
-          style={{ marginBottom: 8 }}
-          disabled={loading || manualRefreshing}
-          onClick={async () => {
-            setManualRefreshing(true);
-            try {
-              await Promise.all([refreshPeriods(), fetchCalls()]);
-            } finally {
-              setTimeout(() => setManualRefreshing(false), 450);
-            }
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
+          {selectedIds.length > 0 && (
+            <>
+              <span className="badge badge-neutral" style={{ fontSize: 12 }}>
+                Выбрано: {selectedIds.length}
+              </span>
+              <button
+                type="button"
+                className="btn"
+                style={{ padding: '6px 10px', fontSize: 12 }}
+                onClick={() => setSelectedIds([])}
+                disabled={!!exportingFormat}
+              >
+                Снять выбор
+              </button>
+            </>
+          )}
+          {(['txt', 'json'] as CallExportFormat[]).map((fmt) => (
+            <button
+              key={fmt}
+              type="button"
+              className="btn"
+              disabled={!!exportingFormat || (loading && calls.length === 0)}
+              title={
+                selectedIds.length > 0
+                  ? `Выгрузить выбранные звонки (${selectedIds.length}) в ${fmt.toUpperCase()}`
+                  : `Выгрузить звонки по текущим фильтрам в ${fmt.toUpperCase()}`
+              }
+              onClick={() => handleBatchExport(fmt)}
+            >
+              {exportingFormat === fmt ? (
+                <RefreshCw size={14} className="animate-spin" />
+              ) : (
+                <Download size={14} />
+              )}{' '}
+              {exportingFormat === fmt
+                ? 'Выгрузка...'
+                : `Экспорт ${fmt.toUpperCase()}`}
+            </button>
+          ))}
+          <button
+            type="button"
+            className="btn"
+            disabled={loading || manualRefreshing}
+            onClick={async () => {
+              setManualRefreshing(true);
+              try {
+                await Promise.all([refreshPeriods(), fetchCalls()]);
+              } finally {
+                setTimeout(() => setManualRefreshing(false), 450);
+              }
+            }}
+          >
+            <RefreshCw size={14} className={loading || manualRefreshing ? 'animate-spin' : ''} />{' '}
+            {manualRefreshing ? 'Обновление...' : 'Обновить'}
+          </button>
+        </div>
+      </div>
+
+      {exportError && (
+        <div
+          className="info-banner"
+          style={{
+            background: 'rgba(239, 68, 68, 0.08)',
+            borderColor: 'rgba(239, 68, 68, 0.3)',
+            justifyContent: 'space-between',
           }}
         >
-          <RefreshCw size={14} className={loading || manualRefreshing ? 'animate-spin' : ''} />{' '}
-          {manualRefreshing ? 'Обновление...' : 'Обновить'}
-        </button>
-      </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <AlertCircle size={20} style={{ stroke: 'var(--miss)', flexShrink: 0 }} />
+            <p style={{ color: 'var(--miss)' }}>{exportError}</p>
+          </div>
+          <button
+            type="button"
+            className="btn"
+            style={{ padding: 4, border: 'none', color: 'var(--miss)' }}
+            onClick={() => setExportError(null)}
+            title="Закрыть"
+          >
+            <X size={15} />
+          </button>
+        </div>
+      )}
 
       {backendError && (
         <div className="info-banner" style={{ background: 'rgba(239, 68, 68, 0.08)', borderColor: 'rgba(239, 68, 68, 0.3)' }}>
@@ -488,7 +605,16 @@ export default function HistoryPage() {
         <table className="table">
           <thead>
             <tr>
-              <th style={{ width: '22%' }}>Клиент</th>
+              <th style={{ width: 38, textAlign: 'center' }}>
+                <input
+                  type="checkbox"
+                  aria-label="Выбрать все звонки на странице"
+                  checked={allVisibleSelected}
+                  onChange={toggleSelectAllVisible}
+                  style={{ cursor: 'pointer', accentColor: 'var(--primary)' }}
+                />
+              </th>
+              <th style={{ width: '21%' }}>Клиент</th>
               <th style={{ width: '20%' }}>Сотрудник</th>
               <th style={{ width: '18%' }}>Отдел</th>
               <th>Начало</th>
@@ -500,14 +626,14 @@ export default function HistoryPage() {
           <tbody>
             {loading && calls.length === 0 ? (
               <tr>
-                <td colSpan={7} style={{ textAlign: 'center', padding: '36px 0', color: 'var(--muted)' }}>
+                <td colSpan={8} style={{ textAlign: 'center', padding: '36px 0', color: 'var(--muted)' }}>
                   <RefreshCw className="animate-spin" size={20} style={{ margin: '0 auto 8px' }} />
                   Загрузка списка звонков...
                 </td>
               </tr>
             ) : Object.keys(groupedCalls).length === 0 ? (
               <tr>
-                <td colSpan={7} style={{ textAlign: 'center', padding: '48px 0', color: 'var(--muted)' }}>
+                <td colSpan={8} style={{ textAlign: 'center', padding: '48px 0', color: 'var(--muted)' }}>
                   Звонков за выбранный период не найдено
                 </td>
               </tr>
@@ -515,10 +641,11 @@ export default function HistoryPage() {
               Object.entries(groupedCalls).map(([dayHeader, dayCalls]) => (
                 <React.Fragment key={dayHeader}>
                   <tr className="date-row">
-                    <td colSpan={7}>{dayHeader}</td>
+                    <td colSpan={8}>{dayHeader}</td>
                   </tr>
                   {dayCalls.map((c) => {
                     const isCallerSelected = currentCall?.id === c.id;
+                    const isRowChecked = selectedIds.includes(c.id);
                     const callerDisplay = c.caller || c.caller_raw || 'Не определён';
                     const employeeLabel = getEmployeeLabel(c);
                     const isIncoming = c.outcome === 'answered' && !c.initiated_by;
@@ -536,6 +663,15 @@ export default function HistoryPage() {
                         className={`data-row ${isCallerSelected ? 'active-row' : ''}`}
                         onClick={() => setSelectedCallId(c.id)}
                       >
+                        <td style={{ textAlign: 'center' }} onClick={(e) => e.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            aria-label={`Выбрать звонок ${c.id}`}
+                            checked={isRowChecked}
+                            onChange={() => toggleSelectCall(c.id)}
+                            style={{ cursor: 'pointer', accentColor: 'var(--primary)' }}
+                          />
+                        </td>
                         <td>
                           <div className="cell-icon">
                             {isMissed ? (
