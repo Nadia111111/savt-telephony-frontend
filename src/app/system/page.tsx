@@ -2,8 +2,10 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '@/components/AuthContext';
-import { SystemStatusResponse } from '@/types/telephony';
+import { SystemQueueKind, SystemStatusResponse } from '@/types/telephony';
 import { apiFetch, extractApiError } from '@/lib/api-client';
+import { SystemQueueModal } from '@/components/SystemQueueModal';
+import { CallDrawer } from '@/components/CallDrawer';
 import {
   Activity,
   Database,
@@ -16,6 +18,7 @@ import {
   Lock,
   Radio,
   ListChecks,
+  ChevronRight,
 } from 'lucide-react';
 
 function formatBytes(bytes: number): string {
@@ -39,6 +42,8 @@ export default function SystemStatusPage() {
   const [manualRefreshing, setManualRefreshing] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [lastUpdated, setLastUpdated] = useState<string | null>(null);
+  const [activeQueueKind, setActiveQueueKind] = useState<SystemQueueKind | null>(null);
+  const [selectedCallId, setSelectedCallId] = useState<number | null>(null);
 
   const fetchStatus = useCallback(async () => {
     if (!isAdmin) return;
@@ -430,31 +435,37 @@ export default function SystemStatusPage() {
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10 }}>
                   {[
                     {
+                      kind: 'transcription_pending' as SystemQueueKind,
                       label: 'В очереди расшифровки',
                       value: data.queues.transcription_pending,
                       alertType: 'neutral' as const,
                     },
                     {
+                      kind: 'transcription_failed' as SystemQueueKind,
                       label: 'Сбои расшифровки',
                       value: data.queues.transcription_failed,
                       alertType: 'danger' as const,
                     },
                     {
+                      kind: 'summary_failed' as SystemQueueKind,
                       label: 'Сбои выжимок',
                       value: data.queues.summary_failed,
                       alertType: 'danger' as const,
                     },
                     {
+                      kind: 'bitrix_failed' as SystemQueueKind,
                       label: 'Сбои Bitrix24',
                       value: data.queues.bitrix_failed,
                       alertType: 'danger' as const,
                     },
                     {
+                      kind: 'bitrix_uncertain' as SystemQueueKind,
                       label: 'Неподтвержд. Bitrix24',
                       value: data.queues.bitrix_uncertain,
                       alertType: 'warning' as const,
                     },
                   ].map((item) => {
+                    const isClickable = item.value > 0;
                     const hasIssue = item.value > 0 && item.alertType !== 'neutral';
                     const borderColor = hasIssue
                       ? item.alertType === 'danger'
@@ -472,22 +483,61 @@ export default function SystemStatusPage() {
                         : 'var(--wait)'
                       : 'var(--dark)';
 
+                    const cardContent = (
+                      <>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6, marginBottom: 4 }}>
+                          <span style={{ fontSize: 11, color: 'var(--muted)' }}>{item.label}</span>
+                          {isClickable && (
+                            <ChevronRight
+                              size={14}
+                              style={{
+                                color: hasIssue ? valColor : 'var(--primary)',
+                                flexShrink: 0,
+                              }}
+                            />
+                          )}
+                        </div>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
+                          <span style={{ fontSize: 20, fontWeight: 700, color: valColor, fontVariantNumeric: 'tabular-nums' }}>
+                            {item.value}
+                          </span>
+                          {isClickable && (
+                            <span style={{ fontSize: 11, fontWeight: 500, color: hasIssue ? valColor : 'var(--primary)' }}>
+                              Открыть
+                            </span>
+                          )}
+                        </div>
+                      </>
+                    );
+
+                    if (isClickable) {
+                      return (
+                        <button
+                          key={item.kind}
+                          type="button"
+                          className="queue-stat-card clickable"
+                          style={{
+                            border: `1px solid ${borderColor}`,
+                            background: bgColor,
+                          }}
+                          title={`Показать задачи: ${item.label}`}
+                          onClick={() => setActiveQueueKind(item.kind)}
+                        >
+                          {cardContent}
+                        </button>
+                      );
+                    }
+
                     return (
                       <div
-                        key={item.label}
+                        key={item.kind}
+                        className="queue-stat-card"
                         style={{
-                          padding: '10px 12px',
-                          borderRadius: 10,
                           border: `1px solid ${borderColor}`,
                           background: bgColor,
                         }}
                       >
-                        <div style={{ fontSize: 11, color: 'var(--muted)', marginBottom: 4 }}>
-                          {item.label}
-                        </div>
-                        <div style={{ fontSize: 20, fontWeight: 700, color: valColor, fontVariantNumeric: 'tabular-nums' }}>
-                          {item.value}
-                        </div>
+                        {cardContent}
                       </div>
                     );
                   })}
@@ -497,6 +547,22 @@ export default function SystemStatusPage() {
           </div>
         </>
       ) : null}
+
+      <SystemQueueModal
+        kind={activeQueueKind}
+        isCallDrawerOpen={selectedCallId !== null}
+        onClose={() => setActiveQueueKind(null)}
+        onOpenCall={(callId) => setSelectedCallId(callId)}
+        onStatusChanged={fetchStatus}
+      />
+
+      <CallDrawer
+        callId={selectedCallId}
+        onClose={() => {
+          setSelectedCallId(null);
+          fetchStatus();
+        }}
+      />
     </div>
   );
 }

@@ -366,6 +366,31 @@ export type SystemQueuesStatus = {
   bitrix_uncertain: number;
 };
 
+export type SystemQueueKind = keyof SystemQueuesStatus;
+
+export type SystemQueueItem = {
+  call_id: number;
+  started_at: string;
+  direction?: string | null;
+  caller?: string | null;
+  sector?: number | null;
+  sector_name?: string | null;
+  outcome?: string | null;
+  status?: string | null;
+  error?: string | null;
+  retry_count?: number | null;
+  destination?: 'chat' | 'contact' | 'company' | 'deal' | string | null;
+  target_id?: string | number | null;
+  part?: number | null;
+  parts?: number | null;
+};
+
+export type SystemQueueResponse = {
+  kind: SystemQueueKind;
+  total: number;
+  items: SystemQueueItem[];
+};
+
 export type SystemStatusResponse = {
   status: 'ok' | 'degraded' | string;
   db: 'ok' | 'down' | string;

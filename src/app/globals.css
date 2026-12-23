@@ -1594,3 +1594,44 @@ select:focus {
   color: var(--primary);
   background: rgba(59, 130, 246, 0.1);
 }
+
+/* ============ SYSTEM QUEUE CARDS & MODAL ============ */
+.queue-stat-card {
+  width: 100%;
+  text-align: left;
+  font-family: inherit;
+  padding: 12px 14px;
+  border-radius: 10px;
+  transition: transform .16s var(--ease), border-color .16s var(--ease), box-shadow .16s var(--ease), background .16s var(--ease);
+}
+
+.queue-stat-card.clickable {
+  cursor: pointer;
+}
+
+.queue-stat-card.clickable:hover {
+  transform: translateY(-2px);
+  border-color: var(--primary) !important;
+  box-shadow: 0 8px 20px rgba(37, 99, 235, 0.14);
+}
+
+.queue-stat-card.clickable:focus-visible {
+  outline: none;
+  border-color: var(--primary) !important;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.22);
+}
+
+.queue-item-row {
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  cursor: pointer;
+  transition: border-color .16s var(--ease), background .16s var(--ease), box-shadow .16s var(--ease);
+}
+
+.queue-item-row:hover {
+  border-color: var(--primary);
+  background: var(--soft);
+  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.08);
+}
