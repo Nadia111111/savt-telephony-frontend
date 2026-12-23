@@ -5,7 +5,7 @@ import { useAuth } from '@/components/AuthContext';
 import { SystemQueueKind, SystemStatusResponse } from '@/types/telephony';
 import { apiFetch, extractApiError } from '@/lib/api-client';
 import { SystemQueueModal } from '@/components/SystemQueueModal';
-import { CallDrawer } from '@/components/CallDrawer';
+import CallDrawer from '@/components/CallDrawer';
 import {
   Activity,
   Database,
