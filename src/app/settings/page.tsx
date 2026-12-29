@@ -489,6 +489,11 @@ export default function SettingsPage() {
       const updated = exists
         ? prev.work_days.filter((d) => d !== day)
         : [...prev.work_days, day];
+      if (updated.length > 0) {
+        setSettingsError((err) =>
+          err === 'Выберите хотя бы один рабочий день недели' ? null : err
+        );
+      }
       return { ...prev, work_days: updated };
     });
   };
@@ -496,9 +501,15 @@ export default function SettingsPage() {
   // Сохранение настроек телефонии (PUT)
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSavingSettings(true);
     setSettingsError(null);
     setSettingsSuccess(null);
+
+    if (settings.work_days.length === 0) {
+      setSettingsError('Выберите хотя бы один рабочий день недели');
+      return;
+    }
+
+    setSavingSettings(true);
 
     try {
       const res = await apiFetch('/api/settings/telephony', {
@@ -511,7 +522,11 @@ export default function SettingsPage() {
       }
 
       if (!res.ok) {
-        throw new Error(await extractApiError(res, `Ошибка сервера (${res.status})`));
+        const rawErr = await extractApiError(res, `Ошибка сервера (${res.status})`);
+        if (rawErr.includes('List should have at least 1 item after validation')) {
+          throw new Error('Выберите хотя бы один рабочий день недели');
+        }
+        throw new Error(rawErr);
       }
 
       const savedData: TelephonySettings = await res.json();
