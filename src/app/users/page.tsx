@@ -21,9 +21,9 @@ import {
 } from 'lucide-react';
 
 const ROLE_LABELS: Record<UserRole, string> = {
-  viewer: 'Наблюдатель (viewer)',
-  manager: 'Менеджер (manager)',
-  admin: 'Администратор (admin)',
+  viewer: 'Наблюдатель',
+  manager: 'Менеджер',
+  admin: 'Администратор',
 };
 
 const ROLE_OPTIONS: Array<{ value: UserRole; label: string }> = [
