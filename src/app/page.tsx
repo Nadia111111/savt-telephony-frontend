@@ -7,119 +7,20 @@ import { useStatisticsPeriods } from '@/lib/periods';
 import { useDepartmentFilterOptions, getEmployeeLabel } from '@/lib/departments-filter';
 import { apiFetch, extractApiError } from '@/lib/api-client';
 import { exportCallsBatch, CallExportFormat } from '@/lib/call-export';
+import { useAutoRefresh } from '@/lib/use-auto-refresh';
 import { useAudioPlayer } from '@/components/AudioPlayerContext';
 import CallDrawer from '@/components/CallDrawer';
 import CustomSelect from '@/components/CustomSelect';
 import { BitrixContactsModal, useCallContactsLookup } from '@/components/BitrixContactsModal';
-import { ArrowDownLeft, ArrowUpRight, ArrowDownRight, Play, Volume2, Search, Filter, AlertCircle, RefreshCw, ChevronLeft, ChevronRight, Download, X } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, ArrowDownRight, Play, Volume2, Search, AlertCircle, RefreshCw, ChevronLeft, ChevronRight, Download, X } from 'lucide-react';
 
-const MOCK_CALLS: CallListItem[] = [
-  {
-    id: 16,
-    started_at: '2026-11-20T16:24:00Z',
-    ended_at: '2026-11-20T16:24:07Z',
-    caller: '+375296214062',
-    caller_raw: '+375 (29) 621-40-62',
-    sector: 1,
-    sector_name: 'Отдел продаж',
-    sector_by_default: false,
-    outcome: 'answered',
-    answered_by: 'PJSIP/101',
-    employee_name: 'Александр Долгополов',
-    wait_seconds: 6,
-    talk_seconds: 7,
-    has_recording: true,
-    has_message: false,
-  },
-  {
-    id: 15,
-    started_at: '2026-11-20T14:24:00Z',
-    ended_at: '2026-11-20T14:24:05Z',
-    caller: '+375296038704',
-    caller_raw: '+375 (29) 603-87-04',
-    sector: 2,
-    sector_name: 'Служба поддержки',
-    sector_by_default: false,
-    outcome: 'abandoned_menu',
-    answered_by: null,
-    employee_name: 'Артём Горшков',
-    wait_seconds: 5,
-    talk_seconds: null,
-    has_recording: false,
-    has_message: false,
-  },
-  {
-    id: 14,
-    started_at: '2026-11-20T13:05:00Z',
-    ended_at: '2026-11-20T13:06:32Z',
-    caller: '+375296378799',
-    caller_raw: '+375 (29) 637-87-99',
-    sector: 1,
-    sector_name: 'Отдел продаж',
-    sector_by_default: false,
-    outcome: 'answered',
-    answered_by: 'PJSIP/102',
-    employee_name: 'Ивар Бескостый',
-    initiated_by: 'PJSIP/102',
-    wait_seconds: 22,
-    talk_seconds: 92,
-    has_recording: true,
-    has_message: false,
-  },
-  {
-    id: 13,
-    started_at: '2026-11-20T13:05:00Z',
-    ended_at: '2026-11-20T13:23:10Z',
-    caller: '+375296597057',
-    caller_raw: '+375 (29) 659-70-57',
-    sector: 3,
-    sector_name: 'Отдел разработки ПО',
-    sector_by_default: false,
-    outcome: 'answered',
-    answered_by: 'PJSIP/103',
-    employee_name: 'Евгений Осипов',
-    initiated_by: 'PJSIP/103',
-    wait_seconds: 12,
-    talk_seconds: 1090,
-    has_recording: true,
-    has_message: false,
-  },
-  {
-    id: 12,
-    started_at: '2026-11-20T12:12:00Z',
-    ended_at: '2026-11-20T12:12:18Z',
-    caller: '+375296105801',
-    caller_raw: '+375 (29) 610-58-01',
-    sector: 4,
-    sector_name: 'Администрация',
-    sector_by_default: false,
-    outcome: 'answered',
-    answered_by: 'PJSIP/104',
-    employee_name: 'Анастасия Аксёнова',
-    wait_seconds: 8,
-    talk_seconds: 18,
-    has_recording: true,
-    has_message: false,
-  },
-  {
-    id: 11,
-    started_at: '2026-11-20T09:05:00Z',
-    ended_at: '2026-11-20T09:06:24Z',
-    caller: '+375296515747',
-    caller_raw: '+375 (29) 651-57-47',
-    sector: 5,
-    sector_name: 'Бухгалтерия',
-    sector_by_default: false,
-    outcome: 'message_afterhours',
-    answered_by: null,
-    employee_name: 'Елена Герасимова',
-    wait_seconds: 84,
-    talk_seconds: 45,
-    has_recording: false,
-    has_message: true,
-    voicemail_left: true,
-  },
-];
+const EMPTY_COUNTS: CallCounts = {
+  incoming: 0,
+  outgoing: 0,
+  missed: 0,
+  missed_with_voicemail: 0,
+  missed_without_voicemail: 0,
+};
 
 export default function HistoryPage() {
   const [typeTab, setTypeTab] = useState<'all' | ActiveTab>('all');
@@ -139,6 +40,7 @@ export default function HistoryPage() {
   const [pageOffset, setPageOffset] = useState<number>(0);
   const pageSize = 50;
   const abortRef = useRef<AbortController | null>(null);
+  const manualInFlightRef = useRef<boolean>(false);
   const prevDatesRef = useRef<{ from: string; to: string }>({
     from: selectedPeriod.date_from,
     to: selectedPeriod.date_to,
@@ -147,20 +49,24 @@ export default function HistoryPage() {
   const { departmentOptions, departmentsUnavailable } = useDepartmentFilterOptions();
 
   useEffect(() => {
+    const trimmed = searchCaller.trim();
+    if (trimmed === debouncedCaller) return;
     const timer = setTimeout(() => {
-      setDebouncedCaller(searchCaller.trim());
+      setDebouncedCaller(trimmed);
       setPageOffset(0);
     }, 300);
     return () => clearTimeout(timer);
-  }, [searchCaller]);
+  }, [searchCaller, debouncedCaller]);
 
   useEffect(() => {
+    const trimmed = searchQuery.trim().slice(0, 200);
+    if (trimmed === debouncedQuery) return;
     const timer = setTimeout(() => {
-      setDebouncedQuery(searchQuery.trim().slice(0, 200));
+      setDebouncedQuery(trimmed);
       setPageOffset(0);
     }, 300);
     return () => clearTimeout(timer);
-  }, [searchQuery]);
+  }, [searchQuery, debouncedQuery]);
 
   useEffect(() => {
     if (
@@ -181,13 +87,7 @@ export default function HistoryPage() {
 
   const [calls, setCalls] = useState<CallListItem[]>([]);
   const [total, setTotal] = useState<number>(0);
-  const [counts, setCounts] = useState<CallCounts>({
-    incoming: 65,
-    outgoing: 139,
-    missed: 72,
-    missed_with_voicemail: 18,
-    missed_without_voicemail: 54,
-  });
+  const [counts, setCounts] = useState<CallCounts>(EMPTY_COUNTS);
   const [loading, setLoading] = useState<boolean>(true);
   const [manualRefreshing, setManualRefreshing] = useState<boolean>(false);
   const [backendError, setBackendError] = useState<string | null>(null);
@@ -196,16 +96,26 @@ export default function HistoryPage() {
   const [exportingFormat, setExportingFormat] = useState<CallExportFormat | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
 
+  useEffect(() => {
+    setSelectedIds([]);
+  }, [typeTab, voicemailFilter, sector, selectedPeriod.date_from, selectedPeriod.date_to, debouncedCaller, debouncedQuery]);
+
   const { playCall, currentCall } = useAudioPlayer();
   const { loadingCallId, modalState: contactsModalState, closeModal: closeContactsModal, lookupCallContacts } = useCallContactsLookup();
 
-  const fetchCalls = useCallback(async () => {
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
+  const fetchCalls = useCallback(async (opts?: { silent?: boolean }) => {
+    const silent = opts?.silent ?? false;
+    if (silent && manualInFlightRef.current) return;
 
-    setLoading(true);
-    setBackendError(null);
+    let controller: AbortController | null = null;
+    if (!silent) {
+      abortRef.current?.abort();
+      controller = new AbortController();
+      abortRef.current = controller;
+      manualInFlightRef.current = true;
+      setLoading(true);
+      setBackendError(null);
+    }
 
     const params = new URLSearchParams();
     params.set('limit', pageSize.toString());
@@ -220,72 +130,75 @@ export default function HistoryPage() {
 
     if (selectedPeriod.date_from) params.set('date_from', selectedPeriod.date_from);
     if (selectedPeriod.date_to) params.set('date_to', selectedPeriod.date_to);
+    if (sector) params.set('sector', sector);
+    if (debouncedCaller) params.set('caller', debouncedCaller);
+    if (debouncedQuery) params.set('q', debouncedQuery);
 
-    if (sector) {
-      params.set('sector', sector);
-    }
-
-    if (debouncedCaller) {
-      params.set('caller', debouncedCaller);
-    } else {
-      params.delete('caller');
-    }
-
-    if (debouncedQuery) {
-      params.set('q', debouncedQuery);
-    }
+    const countsParams = new URLSearchParams();
+    if (selectedPeriod.date_from) countsParams.set('date_from', selectedPeriod.date_from);
+    if (selectedPeriod.date_to) countsParams.set('date_to', selectedPeriod.date_to);
+    if (sector) countsParams.set('sector', sector);
+    if (debouncedCaller) countsParams.set('caller', debouncedCaller);
+    if (debouncedQuery) countsParams.set('q', debouncedQuery);
 
     try {
-      const res = await apiFetch(`/api/calls?${params.toString()}`, {
-        signal: controller.signal,
-        cache: 'no-store',
-      });
+      const [res, countsRes] = await Promise.all([
+        apiFetch(`/api/calls?${params.toString()}`, {
+          signal: controller?.signal,
+          cache: 'no-store',
+        }),
+        apiFetch(`/api/calls/counts?${countsParams.toString()}`, {
+          signal: controller?.signal,
+          cache: 'no-store',
+        }),
+      ]);
+
+      if (controller && abortRef.current !== controller) return;
+
       if (res.status === 403) {
         setBackendError('Нет доступа к журналу звонков');
         setCalls([]);
         setTotal(0);
+        setCounts(EMPTY_COUNTS);
         return;
       }
       if (!res.ok) {
         throw new Error(await extractApiError(res, `Ошибка загрузки звонков (${res.status})`));
       }
       const data = await res.json();
+      if (controller && abortRef.current !== controller) return;
       setCalls(data.items || []);
       setTotal(data.total || 0);
+      setBackendError(null);
 
-      // Загрузка счётчиков с теми же границами и фильтрами
-      const countsParams = new URLSearchParams();
-      if (selectedPeriod.date_from) countsParams.set('date_from', selectedPeriod.date_from);
-      if (selectedPeriod.date_to) countsParams.set('date_to', selectedPeriod.date_to);
-      if (sector) countsParams.set('sector', sector);
-      if (debouncedCaller) countsParams.set('caller', debouncedCaller);
-      else countsParams.delete('caller');
-      if (debouncedQuery) countsParams.set('q', debouncedQuery);
-
-      const countsRes = await apiFetch(`/api/calls/counts?${countsParams.toString()}`, {
-        signal: controller.signal,
-        cache: 'no-store',
-      });
       if (countsRes.ok) {
         const countsData = await countsRes.json();
-        setCounts(countsData);
+        if (!controller || abortRef.current === controller) {
+          setCounts(countsData);
+        }
       }
     } catch (err: any) {
       if (err?.name === 'AbortError') return;
-      setBackendError(err.message || 'Бэкенд недоступен');
-      // В качестве мягкого fallback показываем моковые данные
-      setCalls(MOCK_CALLS);
-      setTotal(MOCK_CALLS.length);
+      if (!silent) {
+        setBackendError(err.message || 'Сервер телефонии временно недоступен');
+      }
     } finally {
-      if (abortRef.current === controller) {
+      if (controller && abortRef.current === controller) {
+        manualInFlightRef.current = false;
         setLoading(false);
       }
     }
   }, [typeTab, voicemailFilter, selectedPeriod.date_from, selectedPeriod.date_to, sector, debouncedCaller, debouncedQuery, pageOffset]);
 
   useEffect(() => {
-    fetchCalls();
+    void fetchCalls();
   }, [fetchCalls]);
+
+  useAutoRefresh(() => fetchCalls({ silent: true }), {
+    enabled: !exportingFormat,
+    intervalMs: 15000,
+    minFocusGapMs: 2000,
+  });
 
   const handleResetFilters = () => {
     setSelectedPeriodId('current_month');
@@ -458,10 +371,9 @@ export default function HistoryPage() {
 
       {backendError && (
         <div className="info-banner" style={{ background: 'rgba(239, 68, 68, 0.08)', borderColor: 'rgba(239, 68, 68, 0.3)' }}>
-          <AlertCircle size={24} style={{ stroke: 'var(--miss)' }} />
+          <AlertCircle size={24} style={{ stroke: 'var(--miss)', flexShrink: 0 }} />
           <p style={{ color: 'var(--miss)' }}>
-            <b>Сервер телефонии не отвечает (127.0.0.1:18080):</b> {backendError}.<br />
-            Показаны демонстрационные данные интерфейса. Для связи с живой ВМ запустите туннель: <code>ssh -N -L 18080:127.0.0.1:8000 siptrunk@10.1.0.148</code>
+            <b>Сервер телефонии не отвечает:</b> {backendError}. Проверьте подключение и попробуйте обновить список.
           </p>
         </div>
       )}
@@ -648,7 +560,6 @@ export default function HistoryPage() {
                     const isRowChecked = selectedIds.includes(c.id);
                     const callerDisplay = c.caller || c.caller_raw || 'Не определён';
                     const employeeLabel = getEmployeeLabel(c);
-                    const isIncoming = c.outcome === 'answered' && !c.initiated_by;
                     const isMissed =
                       c.outcome === 'abandoned_menu' ||
                       c.outcome === 'abandoned_queue' ||
@@ -800,7 +711,11 @@ export default function HistoryPage() {
       {/* Карточка звонка (Drawer) */}
       <CallDrawer
         callId={selectedCallId}
-        onClose={() => setSelectedCallId(null)}
+        onCallUpdated={() => void fetchCalls({ silent: true })}
+        onClose={() => {
+          setSelectedCallId(null);
+          void fetchCalls({ silent: true });
+        }}
       />
 
       {/* Карточки контактов Bitrix24 */}

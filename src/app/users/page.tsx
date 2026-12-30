@@ -5,6 +5,7 @@ import { useAuth } from '@/components/AuthContext';
 import CustomSelect from '@/components/CustomSelect';
 import { AuthUser, UserRole, UsersPage } from '@/types/telephony';
 import { apiFetch, extractApiError } from '@/lib/api-client';
+import { useAutoRefresh } from '@/lib/use-auto-refresh';
 import {
   Users,
   Plus,
@@ -32,7 +33,7 @@ const ROLE_OPTIONS: Array<{ value: UserRole; label: string }> = [
 ];
 
 export default function UsersAdminPage() {
-  const { user: currentUser, hasRole } = useAuth();
+  const { user: currentUser, hasRole, refreshProfile } = useAuth();
   const isAdmin = hasRole('admin');
 
   const [users, setUsers] = useState<AuthUser[]>([]);
@@ -61,10 +62,13 @@ export default function UsersAdminPage() {
   const [editSubmitting, setEditSubmitting] = useState<boolean>(false);
   const [editError, setEditError] = useState<string | null>(null);
 
-  const fetchUsers = useCallback(async () => {
+  const fetchUsers = useCallback(async (opts?: { silent?: boolean }) => {
     if (!isAdmin) return;
-    setLoading(true);
-    setError(null);
+    const silent = opts?.silent ?? false;
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+    }
 
     try {
       const params = new URLSearchParams({
@@ -79,8 +83,10 @@ export default function UsersAdminPage() {
       }
 
       if (!res.ok) {
-        const msg = await extractApiError(res, `Ошибка загрузки аккаунтов (${res.status})`);
-        setError(msg);
+        if (!silent) {
+          const msg = await extractApiError(res, `Ошибка загрузки аккаунтов (${res.status})`);
+          setError(msg);
+        }
         return;
       }
 
@@ -92,16 +98,39 @@ export default function UsersAdminPage() {
         setUsers(data.items || []);
         setTotal(data.total || 0);
       }
+      setError(null);
     } catch {
-      setError('Не удалось загрузить список пользователей');
+      if (!silent) {
+        setError('Не удалось загрузить список пользователей');
+      }
     } finally {
-      setLoading(false);
+      if (!silent) {
+        setLoading(false);
+      }
     }
   }, [isAdmin, offset]);
 
   useEffect(() => {
-    fetchUsers();
+    void fetchUsers();
   }, [fetchUsers]);
+
+  useAutoRefresh(() => fetchUsers({ silent: true }), {
+    enabled: isAdmin && !createSubmitting && !editSubmitting,
+    intervalMs: 30000,
+    minFocusGapMs: 3000,
+  });
+
+  useEffect(() => {
+    if (!showCreate && !editingUser) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (editingUser) setEditingUser(null);
+        else if (showCreate) setShowCreate(false);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [showCreate, editingUser]);
 
   if (!isAdmin) {
     return (
@@ -200,10 +229,14 @@ export default function UsersAdminPage() {
         return;
       }
 
+      const editedSelf = editingUser.id === currentUser?.id;
       setEditingUser(null);
       setSuccessMsg('Данные пользователя обновлены (активные сессии пользователя отозваны при изменении прав/пароля)');
       setTimeout(() => setSuccessMsg(null), 5000);
-      fetchUsers();
+      void fetchUsers({ silent: true });
+      if (editedSelf) {
+        void refreshProfile({ silent: true });
+      }
     } catch {
       setEditError('Не удалось связаться с сервером');
     } finally {
@@ -322,13 +355,7 @@ export default function UsersAdminPage() {
                     </td>
                     <td>
                       <span
-                        className={`badge ${
-                          u.role === 'admin'
-                            ? 'badge-warning'
-                            : u.role === 'manager'
-                            ? 'badge-neutral'
-                            : 'badge-neutral'
-                        }`}
+                        className={`badge ${u.role === 'admin' ? 'badge-warning' : 'badge-neutral'}`}
                       >
                         <Shield size={12} style={{ marginRight: 4 }} />
                         {ROLE_LABELS[u.role] || u.role}

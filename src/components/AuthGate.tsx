@@ -152,7 +152,7 @@ function LoginScreen() {
               type="button"
               className="btn"
               style={{ padding: '4px 8px', fontSize: 11 }}
-              onClick={refreshProfile}
+              onClick={() => void refreshProfile()}
             >
               Повторить
             </button>

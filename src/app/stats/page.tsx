@@ -9,10 +9,11 @@ import {
   CallerStatsResponse,
   PeriodId,
 } from '@/types/telephony';
-import { formatDateTimeFull } from '@/lib/date-utils';
+import { formatDateTimeFull, pluralizeRu } from '@/lib/date-utils';
 import { useStatisticsPeriods } from '@/lib/periods';
 import { useDepartmentFilterOptions } from '@/lib/departments-filter';
 import { apiFetch, extractApiError } from '@/lib/api-client';
+import { useAutoRefresh } from '@/lib/use-auto-refresh';
 import CustomSelect from '@/components/CustomSelect';
 import { BitrixContactsModal, useCallContactsLookup } from '@/components/BitrixContactsModal';
 import {
@@ -189,6 +190,7 @@ export default function StatisticsPage() {
   const [searchCaller, setSearchCaller] = useState<string>('');
   const [debouncedCaller, setDebouncedCaller] = useState<string>('');
   const abortRef = useRef<AbortController | null>(null);
+  const manualInFlightRef = useRef<boolean>(false);
   const prevDatesRef = useRef<{ from: string; to: string }>({
     from: selectedPeriod.date_from,
     to: selectedPeriod.date_to,
@@ -198,12 +200,14 @@ export default function StatisticsPage() {
   const { loadingPhone, modalState: contactsModalState, closeModal: closeContactsModal, lookupPhoneContacts } = useCallContactsLookup();
 
   useEffect(() => {
+    const trimmed = searchCaller.trim();
+    if (trimmed === debouncedCaller) return;
     const timer = setTimeout(() => {
-      setDebouncedCaller(searchCaller.trim());
+      setDebouncedCaller(trimmed);
       setCallersOffset(0);
     }, 300);
     return () => clearTimeout(timer);
-  }, [searchCaller]);
+  }, [searchCaller, debouncedCaller]);
 
   useEffect(() => {
     if (
@@ -248,32 +252,33 @@ export default function StatisticsPage() {
   const [hoveredSlice, setHoveredSlice] = useState<SliceKey | 'all' | null>(null);
 
   // Загрузка статистики количества звонков
-  const fetchCallsStats = useCallback(async () => {
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
+  const fetchCallsStats = useCallback(async (opts?: { silent?: boolean }) => {
+    const silent = opts?.silent ?? false;
+    if (silent && manualInFlightRef.current) return;
 
-    setLoading(true);
-    setBackendError(null);
+    let controller: AbortController | null = null;
+    if (!silent) {
+      abortRef.current?.abort();
+      controller = new AbortController();
+      abortRef.current = controller;
+      manualInFlightRef.current = true;
+      setLoading(true);
+      setBackendError(null);
+    }
 
     const params = new URLSearchParams();
     params.set('date_from', selectedPeriod.date_from);
     params.set('date_to', selectedPeriod.date_to);
     params.set('group_by', groupBy);
-    if (sector) {
-      params.set('sector', sector);
-    }
-    if (debouncedCaller) {
-      params.set('caller', debouncedCaller);
-    } else {
-      params.delete('caller');
-    }
+    if (sector) params.set('sector', sector);
+    if (debouncedCaller) params.set('caller', debouncedCaller);
 
     try {
       const res = await apiFetch(`/api/statistics/calls?${params.toString()}`, {
-        signal: controller.signal,
+        signal: controller?.signal,
         cache: 'no-store',
       });
+      if (controller && abortRef.current !== controller) return;
       if (res.status === 403) {
         setBackendError('Нет доступа к просмотру статистики');
         return;
@@ -282,48 +287,54 @@ export default function StatisticsPage() {
         throw new Error(await extractApiError(res, `Ошибка загрузки статистики звонков (${res.status})`));
       }
       const data: StatisticsCallsResponse = await res.json();
+      if (controller && abortRef.current !== controller) return;
       setCallsData({
         totals: data.totals,
         buckets: data.buckets || [],
       });
+      setBackendError(null);
     } catch (err: any) {
       if (err?.name === 'AbortError') return;
-      setBackendError(err.message || 'Сервер телефонии не отвечает');
+      if (!silent) {
+        setBackendError(err.message || 'Сервер телефонии временно недоступен');
+      }
     } finally {
-      if (abortRef.current === controller) {
+      if (controller && abortRef.current === controller) {
+        manualInFlightRef.current = false;
         setLoading(false);
       }
     }
   }, [selectedPeriod.date_from, selectedPeriod.date_to, groupBy, sector, debouncedCaller]);
 
   // Загрузка статистики по номерам клиентов
-  const fetchCallersStats = useCallback(async () => {
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
+  const fetchCallersStats = useCallback(async (opts?: { silent?: boolean }) => {
+    const silent = opts?.silent ?? false;
+    if (silent && manualInFlightRef.current) return;
 
-    setLoading(true);
-    setBackendError(null);
+    let controller: AbortController | null = null;
+    if (!silent) {
+      abortRef.current?.abort();
+      controller = new AbortController();
+      abortRef.current = controller;
+      manualInFlightRef.current = true;
+      setLoading(true);
+      setBackendError(null);
+    }
 
     const params = new URLSearchParams();
     params.set('limit', callersLimit.toString());
     params.set('offset', callersOffset.toString());
     params.set('date_from', selectedPeriod.date_from);
     params.set('date_to', selectedPeriod.date_to);
-    if (sector) {
-      params.set('sector', sector);
-    }
-    if (debouncedCaller) {
-      params.set('caller', debouncedCaller);
-    } else {
-      params.delete('caller');
-    }
+    if (sector) params.set('sector', sector);
+    if (debouncedCaller) params.set('caller', debouncedCaller);
 
     try {
       const res = await apiFetch(`/api/statistics/callers?${params.toString()}`, {
-        signal: controller.signal,
+        signal: controller?.signal,
         cache: 'no-store',
       });
+      if (controller && abortRef.current !== controller) return;
       if (res.status === 403) {
         setBackendError('Нет доступа к статистике по номерам');
         return;
@@ -332,15 +343,20 @@ export default function StatisticsPage() {
         throw new Error(await extractApiError(res, `Ошибка загрузки номеров клиентов (${res.status})`));
       }
       const data: CallerStatsResponse = await res.json();
+      if (controller && abortRef.current !== controller) return;
       setCallersData({
         items: data.items || [],
         total: data.total || 0,
       });
+      setBackendError(null);
     } catch (err: any) {
       if (err?.name === 'AbortError') return;
-      setBackendError(err.message || 'Сервер телефонии не отвечает');
+      if (!silent) {
+        setBackendError(err.message || 'Сервер телефонии временно недоступен');
+      }
     } finally {
-      if (abortRef.current === controller) {
+      if (controller && abortRef.current === controller) {
+        manualInFlightRef.current = false;
         setLoading(false);
       }
     }
@@ -348,11 +364,19 @@ export default function StatisticsPage() {
 
   useEffect(() => {
     if (tab === 'calls') {
-      fetchCallsStats();
+      void fetchCallsStats();
     } else {
-      fetchCallersStats();
+      void fetchCallersStats();
     }
   }, [tab, fetchCallsStats, fetchCallersStats]);
+
+  useAutoRefresh(
+    () => (tab === 'calls' ? fetchCallsStats({ silent: true }) : fetchCallersStats({ silent: true })),
+    {
+      intervalMs: 30000,
+      minFocusGapMs: 3000,
+    }
+  );
 
   const handlePeriodChange = (val: PeriodId) => {
     setSelectedPeriodId(val);
@@ -462,8 +486,7 @@ export default function StatisticsPage() {
         <div className="info-banner" style={{ background: 'rgba(239, 68, 68, 0.08)', borderColor: 'rgba(239, 68, 68, 0.3)' }}>
           <AlertCircle size={22} style={{ stroke: 'var(--miss)', flexShrink: 0 }} />
           <p style={{ color: 'var(--miss)' }}>
-            <b>Сервер 127.0.0.1:18080 не подключен:</b> {backendError}.<br />
-            Для связи с сервером убедитесь, что запущен туннель: <code>ssh -N -L 18080:127.0.0.1:8000 siptrunk@10.1.0.148</code>
+            <b>Сервер телефонии не отвечает:</b> {backendError}. Проверьте подключение и попробуйте обновить страницу.
           </p>
         </div>
       )}
@@ -933,7 +956,7 @@ export default function StatisticsPage() {
                     </td>
                     <td>
                       <span className="badge badge-neutral" style={{ fontSize: 13, padding: '4px 10px' }}>
-                        {c.calls} {c.calls === 1 ? 'звонок' : c.calls < 5 ? 'звонка' : 'звонков'}
+                        {c.calls} {pluralizeRu(c.calls, 'звонок', 'звонка', 'звонков')}
                       </span>
                     </td>
                     <td>

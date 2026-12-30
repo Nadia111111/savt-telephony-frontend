@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React from 'react';
 import { createPortal } from 'react-dom';
 import { ChevronDown, Check } from 'lucide-react';
+import { useFloatingPopover } from '@/lib/use-floating-popover';
 
 export type CustomSelectOption<T extends string | number> = {
   value: T;
@@ -20,14 +21,6 @@ interface CustomSelectProps<T extends string | number> {
   placeholder?: string;
 }
 
-type MenuPosition = {
-  top?: number;
-  bottom?: number;
-  left: number;
-  minWidth: number;
-  maxHeight: number;
-};
-
 export default function CustomSelect<T extends string | number>({
   value,
   options,
@@ -35,94 +28,29 @@ export default function CustomSelect<T extends string | number>({
   disabled = false,
   placeholder = 'Выберите вариант',
 }: CustomSelectProps<T>) {
-  const [open, setOpen] = useState(false);
-  const [menuPos, setMenuPos] = useState<MenuPosition | null>(null);
-  const rootRef = useRef<HTMLDivElement | null>(null);
-  const triggerRef = useRef<HTMLButtonElement | null>(null);
-  const menuRef = useRef<HTMLDivElement | null>(null);
-
-  const updateMenuPosition = useCallback(() => {
-    const el = triggerRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    const spaceBelow = window.innerHeight - rect.bottom - 12;
-    const spaceAbove = rect.top - 12;
-    const openUpward = spaceBelow < 180 && spaceAbove > spaceBelow;
-
-    const maxMenuWidth = Math.min(380, window.innerWidth - 24);
-    const left = Math.max(12, Math.min(rect.left, window.innerWidth - Math.max(rect.width, 280) - 12));
-
-    if (openUpward) {
-      setMenuPos({
-        bottom: window.innerHeight - rect.top + 6,
-        left,
-        minWidth: Math.min(rect.width, maxMenuWidth),
-        maxHeight: Math.min(260, Math.max(120, spaceAbove)),
-      });
-    } else {
-      setMenuPos({
-        top: rect.bottom + 6,
-        left,
-        minWidth: Math.min(rect.width, maxMenuWidth),
-        maxHeight: Math.min(260, Math.max(120, spaceBelow)),
-      });
-    }
-  }, []);
-
-  useEffect(() => {
-    if (!open) return;
-
-    updateMenuPosition();
-
-    const handleOutsideClick = (e: MouseEvent) => {
-      const target = e.target as Node;
-      const inRoot = rootRef.current?.contains(target);
-      const inMenu = menuRef.current?.contains(target);
-      if (!inRoot && !inMenu) {
-        setOpen(false);
-      }
-    };
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setOpen(false);
-      }
-    };
-
-    const handleReposition = () => {
-      updateMenuPosition();
-    };
-
-    document.addEventListener('mousedown', handleOutsideClick);
-    document.addEventListener('keydown', handleKeyDown);
-    window.addEventListener('resize', handleReposition);
-    window.addEventListener('scroll', handleReposition, true);
-
-    return () => {
-      document.removeEventListener('mousedown', handleOutsideClick);
-      document.removeEventListener('keydown', handleKeyDown);
-      window.removeEventListener('resize', handleReposition);
-      window.removeEventListener('scroll', handleReposition, true);
-    };
-  }, [open, updateMenuPosition]);
+  const { open, setOpen, pos, rootRef, triggerRef, popoverRef } = useFloatingPopover({
+    minPopoverWidth: 280,
+    maxPopoverWidth: 380,
+    estimatedHeight: 180,
+  });
 
   const selectedOption = options.find((opt) => opt.value === value);
 
   const menuElement =
-    open && !disabled && menuPos && typeof document !== 'undefined'
+    open && !disabled && pos && typeof document !== 'undefined'
       ? createPortal(
           <div
-            ref={menuRef}
+            ref={popoverRef}
             className="custom-select-menu custom-select-portal"
             role="listbox"
             onMouseDown={(e) => e.stopPropagation()}
             style={{
               position: 'fixed',
-              top: menuPos.top,
-              bottom: menuPos.bottom,
-              left: menuPos.left,
-              minWidth: menuPos.minWidth,
-              maxHeight: menuPos.maxHeight,
+              top: pos.top,
+              bottom: pos.bottom,
+              left: pos.left,
+              minWidth: pos.minWidth,
+              maxHeight: Math.min(260, pos.maxHeight),
             }}
           >
             {options.map((opt) => {

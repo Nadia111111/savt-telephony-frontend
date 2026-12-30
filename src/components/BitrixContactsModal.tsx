@@ -176,6 +176,17 @@ export function BitrixContactsModal({
     }
   }, [state?.callId, canManage, fetchCallBlacklist]);
 
+  useEffect(() => {
+    if (!state) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [state, onClose]);
+
   if (!state) return null;
 
   const handleBlock = async () => {

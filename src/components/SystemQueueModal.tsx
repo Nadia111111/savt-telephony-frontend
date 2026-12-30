@@ -1,8 +1,9 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { SystemQueueItem, SystemQueueKind, SystemQueueResponse } from '@/types/telephony';
 import { apiFetch, extractApiError } from '@/lib/api-client';
+import { useAutoRefresh } from '@/lib/use-auto-refresh';
 import {
   X,
   RefreshCw,
@@ -99,6 +100,7 @@ function getQueueRowKey(item: SystemQueueItem, idx: number): string {
 interface SystemQueueModalProps {
   kind: SystemQueueKind | null;
   isCallDrawerOpen?: boolean;
+  refreshSignal?: number;
   onClose: () => void;
   onOpenCall: (callId: number) => void;
   onStatusChanged?: () => Promise<void> | void;
@@ -107,6 +109,7 @@ interface SystemQueueModalProps {
 export function SystemQueueModal({
   kind,
   isCallDrawerOpen = false,
+  refreshSignal = 0,
   onClose,
   onOpenCall,
   onStatusChanged,
@@ -119,11 +122,16 @@ export function SystemQueueModal({
   const [actionError, setActionError] = useState<string | null>(null);
   const [retryingKey, setRetryingKey] = useState<string | null>(null);
   const [confirmRowKey, setConfirmRowKey] = useState<string | null>(null);
+  const requestSeqRef = useRef(0);
 
   const fetchQueue = useCallback(
-    async (targetKind: SystemQueueKind, targetOffset: number) => {
-      setLoading(true);
-      setError(null);
+    async (targetKind: SystemQueueKind, targetOffset: number, opts?: { silent?: boolean }) => {
+      const seq = ++requestSeqRef.current;
+      const silent = opts?.silent ?? false;
+      if (!silent) {
+        setLoading(true);
+        setError(null);
+      }
       try {
         const params = new URLSearchParams({
           limit: String(PAGE_SIZE),
@@ -132,6 +140,7 @@ export function SystemQueueModal({
         const res = await apiFetch(`/api/system/queues/${targetKind}?${params.toString()}`, {
           cache: 'no-store',
         });
+        if (seq !== requestSeqRef.current) return;
 
         if (res.status === 403) {
           setError('Нет доступа к списку очередей (требуется роль admin)');
@@ -140,11 +149,14 @@ export function SystemQueueModal({
           return;
         }
         if (!res.ok) {
-          setError(await extractApiError(res, `Ошибка загрузки очереди (${res.status})`));
+          if (!silent) {
+            setError(await extractApiError(res, `Ошибка загрузки очереди (${res.status})`));
+          }
           return;
         }
 
         const data: SystemQueueResponse = await res.json();
+        if (seq !== requestSeqRef.current) return;
         const nextItems = Array.isArray(data?.items) ? data.items : [];
         const nextTotal = typeof data?.total === 'number' ? data.total : nextItems.length;
 
@@ -156,17 +168,26 @@ export function SystemQueueModal({
 
         setItems(nextItems);
         setTotal(nextTotal);
+        setError(null);
       } catch {
-        setError('Не удалось загрузить задачи очереди');
+        if (seq !== requestSeqRef.current) return;
+        if (!silent) {
+          setError('Не удалось загрузить задачи очереди');
+        }
       } finally {
-        setLoading(false);
+        if (seq === requestSeqRef.current && !silent) {
+          setLoading(false);
+        }
       }
     },
     []
   );
 
   useEffect(() => {
-    if (!kind) return;
+    if (!kind) {
+      requestSeqRef.current += 1;
+      return;
+    }
     setOffset(0);
     setItems([]);
     setTotal(0);
@@ -178,8 +199,25 @@ export function SystemQueueModal({
 
   useEffect(() => {
     if (!kind) return;
-    fetchQueue(kind, offset);
+    void fetchQueue(kind, offset);
   }, [kind, offset, fetchQueue]);
+
+  useEffect(() => {
+    if (!kind || refreshSignal === 0) return;
+    void fetchQueue(kind, offset, { silent: true });
+  }, [kind, offset, refreshSignal, fetchQueue]);
+
+  useAutoRefresh(
+    async () => {
+      if (!kind) return;
+      await fetchQueue(kind, offset, { silent: true });
+    },
+    {
+      enabled: Boolean(kind) && !isCallDrawerOpen && !retryingKey && !confirmRowKey,
+      intervalMs: 15000,
+      minFocusGapMs: 2000,
+    }
+  );
 
   useEffect(() => {
     if (!kind || isCallDrawerOpen) return;

@@ -4,6 +4,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '@/components/AuthContext';
 import { SystemQueueKind, SystemStatusResponse } from '@/types/telephony';
 import { apiFetch, extractApiError } from '@/lib/api-client';
+import { useAutoRefresh } from '@/lib/use-auto-refresh';
 import { SystemQueueModal } from '@/components/SystemQueueModal';
 import CallDrawer from '@/components/CallDrawer';
 import {
@@ -44,10 +45,14 @@ export default function SystemStatusPage() {
   const [lastUpdated, setLastUpdated] = useState<string | null>(null);
   const [activeQueueKind, setActiveQueueKind] = useState<SystemQueueKind | null>(null);
   const [selectedCallId, setSelectedCallId] = useState<number | null>(null);
+  const [queueRefreshSignal, setQueueRefreshSignal] = useState<number>(0);
 
-  const fetchStatus = useCallback(async () => {
+  const fetchStatus = useCallback(async (opts?: { silent?: boolean }) => {
     if (!isAdmin) return;
-    setError(null);
+    const silent = opts?.silent ?? false;
+    if (!silent) {
+      setError(null);
+    }
     try {
       const res = await apiFetch('/api/system/status', { cache: 'no-store' });
       if (res.status === 403) {
@@ -56,11 +61,14 @@ export default function SystemStatusPage() {
         return;
       }
       if (!res.ok) {
-        setError(await extractApiError(res, `Ошибка загрузки состояния системы (${res.status})`));
+        if (!silent) {
+          setError(await extractApiError(res, `Ошибка загрузки состояния системы (${res.status})`));
+        }
         return;
       }
       const json: SystemStatusResponse = await res.json();
       setData(json);
+      setError(null);
       setLastUpdated(
         new Date().toLocaleTimeString('ru-RU', {
           hour: '2-digit',
@@ -69,7 +77,9 @@ export default function SystemStatusPage() {
         })
       );
     } catch {
-      setError('Не удалось получить состояние системы с сервера');
+      if (!silent) {
+        setError('Не удалось получить состояние системы с сервера');
+      }
     } finally {
       setLoading(false);
     }
@@ -77,10 +87,14 @@ export default function SystemStatusPage() {
 
   useEffect(() => {
     if (!isAdmin) return;
-    fetchStatus();
-    const interval = setInterval(fetchStatus, 30000);
-    return () => clearInterval(interval);
+    void fetchStatus();
   }, [isAdmin, fetchStatus]);
+
+  useAutoRefresh(() => fetchStatus({ silent: true }), {
+    enabled: isAdmin,
+    intervalMs: 20000,
+    minFocusGapMs: 2000,
+  });
 
   if (!isAdmin) {
     return (
@@ -123,7 +137,7 @@ export default function SystemStatusPage() {
             )}
           </h1>
           <p style={{ fontSize: 12, color: 'var(--muted)', marginTop: 4 }}>
-            Автообновление каждые 30 секунд{lastUpdated ? ` · обновлено в ${lastUpdated}` : ''}
+            Автообновление каждые 20 секунд{lastUpdated ? ` · обновлено в ${lastUpdated}` : ''}
           </p>
         </div>
 
@@ -551,16 +565,24 @@ export default function SystemStatusPage() {
       <SystemQueueModal
         kind={activeQueueKind}
         isCallDrawerOpen={selectedCallId !== null}
+        refreshSignal={queueRefreshSignal}
         onClose={() => setActiveQueueKind(null)}
         onOpenCall={(callId) => setSelectedCallId(callId)}
-        onStatusChanged={fetchStatus}
+        onStatusChanged={() => fetchStatus({ silent: true })}
       />
 
       <CallDrawer
         callId={selectedCallId}
+        onCallUpdated={() => {
+          void fetchStatus({ silent: true });
+          setQueueRefreshSignal((n) => n + 1);
+        }}
         onClose={() => {
           setSelectedCallId(null);
-          fetchStatus();
+          void fetchStatus({ silent: true });
+          if (activeQueueKind) {
+            setQueueRefreshSignal((n) => n + 1);
+          }
         }}
       />
     </div>

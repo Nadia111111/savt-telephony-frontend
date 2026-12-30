@@ -9,6 +9,7 @@ import {
   refreshSessionWithLock,
   registerAuthCallbacks,
 } from '@/lib/api-client';
+import { useAutoRefresh } from '@/lib/use-auto-refresh';
 
 export type LoginResult = {
   ok: boolean;
@@ -28,7 +29,7 @@ interface AuthContextType {
   hasRole: (...roles: UserRole[]) => boolean;
   login: (username: string, password: string) => Promise<LoginResult>;
   logout: () => Promise<void>;
-  refreshProfile: () => Promise<void>;
+  refreshProfile: (opts?: { silent?: boolean }) => Promise<void>;
   onPasswordChanged: () => void;
 }
 
@@ -69,9 +70,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     });
   }, [handleSessionExpired]);
 
-  const refreshProfile = useCallback(async () => {
-    setAuthLoading(true);
-    setServerError(null);
+  const refreshProfile = useCallback(async (opts?: { silent?: boolean }) => {
+    const silent = opts?.silent ?? false;
+    if (!silent) {
+      setAuthLoading(true);
+      setServerError(null);
+    }
     try {
       const res = await fetch('/api/auth/me', {
         method: 'GET',
@@ -82,6 +86,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (res.ok) {
         const data = await res.json();
         setUser(data?.user ?? data);
+        setServerError(null);
         return;
       }
 
@@ -93,19 +98,31 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      setServerError(`Сервер авторизации вернул статус ${res.status}`);
-      setUser(null);
+      if (!silent) {
+        setServerError(`Сервер авторизации вернул статус ${res.status}`);
+        setUser(null);
+      }
     } catch {
-      setServerError('Не удалось связаться с сервером телефонии');
-      setUser(null);
+      if (!silent) {
+        setServerError('Не удалось связаться с сервером телефонии');
+        setUser(null);
+      }
     } finally {
-      setAuthLoading(false);
+      if (!silent) {
+        setAuthLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    refreshProfile();
+    void refreshProfile();
   }, [refreshProfile]);
+
+  useAutoRefresh(() => refreshProfile({ silent: true }), {
+    enabled: user !== null,
+    intervalMs: 60000,
+    minFocusGapMs: 5000,
+  });
 
   const login = async (username: string, password: string): Promise<LoginResult> => {
     setAuthNotice(null);

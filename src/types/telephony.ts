@@ -34,11 +34,6 @@ export type CallListItem = {
   voicemail_left?: boolean;
 };
 
-export type CallPage = {
-  items: CallListItem[];
-  total: number;
-};
-
 export type CallSummary = {
   topic: string;
   agreements: string[];
@@ -118,16 +113,6 @@ export type CallCounts = {
   missed: number;
   missed_with_voicemail?: number;
   missed_without_voicemail?: number;
-};
-
-export type CallEvent = {
-  id: number;
-  received_at: string;
-  event: string;
-  linkedid: string | null;
-  uniqueid: string | null;
-  channel: string | null;
-  payload: Record<string, string>;
 };
 
 export type HealthStatus = {
@@ -319,10 +304,6 @@ export type CallOutputsSettingsResponse = {
   bitrix_enabled: boolean;
   bitrix_content: BitrixContentFormat;
   enabled?: boolean;
-};
-
-export type FeatureToggleResponse = {
-  enabled: boolean;
 };
 
 export type PeriodId =

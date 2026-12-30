@@ -1,8 +1,9 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { DepartmentsResponse } from '@/types/telephony';
 import { apiFetch } from '@/lib/api-client';
+import { useAutoRefresh } from '@/lib/use-auto-refresh';
 
 export type DepartmentFilterOption = {
   label: string;
@@ -16,49 +17,54 @@ const ALL_DEPARTMENTS_OPTION: DepartmentFilterOption = {
 
 /**
  * Loads configured Bitrix24 departments from GET /api/departments for select filters.
+ * Keeps options fresh silently in the background.
  */
 export function useDepartmentFilterOptions() {
   const [departmentOptions, setDepartmentOptions] = useState<DepartmentFilterOption[]>([
     ALL_DEPARTMENTS_OPTION,
   ]);
   const [departmentsUnavailable, setDepartmentsUnavailable] = useState<boolean>(false);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
-    let active = true;
-
-    async function loadDepartments() {
-      try {
-        const res = await apiFetch('/api/departments');
-        if (!res.ok) {
-          throw new Error(`HTTP ${res.status}`);
-        }
-        const departments: DepartmentsResponse = await res.json();
-        if (!active) return;
-
-        const options: DepartmentFilterOption[] = [
-          ALL_DEPARTMENTS_OPTION,
-          ...(departments.items || []).flatMap((item) => {
-            if (!item.directory_present || !item.settings) return [];
-            return [{ label: item.name, value: String(item.settings.sector) }];
-          }),
-        ];
-
-        setDepartmentOptions(options);
-        setDepartmentsUnavailable(departments.settings_available === false && options.length === 1);
-      } catch {
-        if (!active) return;
-        setDepartmentOptions([ALL_DEPARTMENTS_OPTION]);
-        setDepartmentsUnavailable(true);
-      }
-    }
-
-    loadDepartments();
+    mountedRef.current = true;
     return () => {
-      active = false;
+      mountedRef.current = false;
     };
   }, []);
 
-  return { departmentOptions, departmentsUnavailable };
+  const refreshDepartments = useCallback(async () => {
+    try {
+      const res = await apiFetch('/api/departments', { cache: 'no-store' });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+      }
+      const departments: DepartmentsResponse = await res.json();
+      if (!mountedRef.current) return;
+
+      const options: DepartmentFilterOption[] = [
+        ALL_DEPARTMENTS_OPTION,
+        ...(departments.items || []).flatMap((item) => {
+          if (!item.directory_present || !item.settings) return [];
+          return [{ label: item.name, value: String(item.settings.sector) }];
+        }),
+      ];
+
+      setDepartmentOptions(options);
+      setDepartmentsUnavailable(departments.settings_available === false && options.length === 1);
+    } catch {
+      if (!mountedRef.current) return;
+      setDepartmentsUnavailable(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshDepartments();
+  }, [refreshDepartments]);
+
+  useAutoRefresh(refreshDepartments, { intervalMs: 60000, minFocusGapMs: 5000 });
+
+  return { departmentOptions, departmentsUnavailable, refreshDepartments };
 }
 
 /**

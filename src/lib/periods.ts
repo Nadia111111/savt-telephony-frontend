@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { PeriodId, PeriodItem, PeriodsResponse } from '@/types/telephony';
 import { apiFetch } from '@/lib/api-client';
+import { useAutoRefresh } from '@/lib/use-auto-refresh';
 
 export type PeriodOption = {
   id: PeriodId;
@@ -97,14 +98,21 @@ export function formatPeriodLabel(item: PeriodItem, timezone: string): string {
 export function useStatisticsPeriods() {
   const [periodsData, setPeriodsData] = useState<PeriodsResponse>(() => buildFallbackPeriods());
   const [selectedPeriodId, setSelectedPeriodId] = useState<PeriodId>('current_month');
-  const lastRefreshTsRef = useRef<number>(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const refreshPeriods = useCallback(async () => {
-    lastRefreshTsRef.current = Date.now();
     try {
       const res = await apiFetch('/api/statistics/periods', { cache: 'no-store' });
       if (!res.ok) return;
       const data: PeriodsResponse = await res.json();
+      if (!mountedRef.current) return;
       if (data && Array.isArray(data.items) && data.items.length > 0) {
         setPeriodsData({
           timezone: data.timezone || DEFAULT_TIMEZONE,
@@ -117,21 +125,10 @@ export function useStatisticsPeriods() {
   }, []);
 
   useEffect(() => {
-    refreshPeriods();
-
-    const handleVisibilityOrFocus = () => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
-      if (Date.now() - lastRefreshTsRef.current < 1500) return;
-      refreshPeriods();
-    };
-
-    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
-    window.addEventListener('focus', handleVisibilityOrFocus);
-    return () => {
-      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
-      window.removeEventListener('focus', handleVisibilityOrFocus);
-    };
+    void refreshPeriods();
   }, [refreshPeriods]);
+
+  useAutoRefresh(refreshPeriods, { intervalMs: 5 * 60 * 1000, minFocusGapMs: 1500 });
 
   const periodOptions = useMemo<PeriodOption[]>(() => {
     const tz = periodsData.timezone || DEFAULT_TIMEZONE;

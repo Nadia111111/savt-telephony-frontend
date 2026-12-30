@@ -5,6 +5,7 @@ import { useAuth } from '@/components/AuthContext';
 import { ContactItem, ContactsPage, ContactSkipBotResponse } from '@/types/telephony';
 import { apiFetch, extractApiError } from '@/lib/api-client';
 import { formatDateTimeFull } from '@/lib/date-utils';
+import { useAutoRefresh } from '@/lib/use-auto-refresh';
 import {
   BookUser,
   Search,
@@ -32,6 +33,7 @@ export default function ContactsPageView() {
   const [debouncedQuery, setDebouncedQuery] = useState<string>('');
   const [skipBotFilter, setSkipBotFilter] = useState<'all' | 'true' | 'false'>('all');
   const abortRef = useRef<AbortController | null>(null);
+  const manualInFlightRef = useRef<boolean>(false);
 
   const [loading, setLoading] = useState<boolean>(true);
   const [manualRefreshing, setManualRefreshing] = useState<boolean>(false);
@@ -42,26 +44,33 @@ export default function ContactsPageView() {
   const [pendingAsteriskIds, setPendingAsteriskIds] = useState<Record<number, boolean>>({});
 
   useEffect(() => {
+    const trimmed = searchInput.trim();
+    if (trimmed === debouncedQuery) return;
     const timer = setTimeout(() => {
-      setDebouncedQuery(searchInput.trim());
+      setDebouncedQuery(trimmed);
       setOffset(0);
     }, 300);
     return () => clearTimeout(timer);
-  }, [searchInput]);
+  }, [searchInput, debouncedQuery]);
 
   useEffect(() => {
     return () => abortRef.current?.abort();
   }, []);
 
-  const fetchContacts = useCallback(async () => {
+  const fetchContacts = useCallback(async (opts?: { silent?: boolean }) => {
     if (!canManage) return;
+    const silent = opts?.silent ?? false;
+    if (silent && manualInFlightRef.current) return;
 
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
-
-    setLoading(true);
-    setError(null);
+    let controller: AbortController | null = null;
+    if (!silent) {
+      abortRef.current?.abort();
+      controller = new AbortController();
+      abortRef.current = controller;
+      manualInFlightRef.current = true;
+      setLoading(true);
+      setError(null);
+    }
 
     const params = new URLSearchParams({
       limit: String(limit),
@@ -76,9 +85,11 @@ export default function ContactsPageView() {
 
     try {
       const res = await apiFetch(`/api/contacts?${params.toString()}`, {
-        signal: controller.signal,
+        signal: controller?.signal,
         cache: 'no-store',
       });
+
+      if (controller && abortRef.current !== controller) return;
 
       if (res.status === 403) {
         setError('Нет доступа: справочник контактов доступен только ролям manager и admin.');
@@ -88,28 +99,41 @@ export default function ContactsPageView() {
       }
 
       if (!res.ok) {
-        const msg = await extractApiError(res, `Ошибка загрузки контактов (${res.status})`);
-        setError(msg);
+        if (!silent) {
+          const msg = await extractApiError(res, `Ошибка загрузки контактов (${res.status})`);
+          setError(msg);
+        }
         return;
       }
 
       const data: ContactsPage = await res.json();
+      if (controller && abortRef.current !== controller) return;
       setContacts(data.items || []);
       setTotal(data.total || 0);
       setSyncedAt(data.synced_at ?? null);
+      setError(null);
     } catch (err: any) {
       if (err?.name === 'AbortError') return;
-      setError('Не удалось загрузить справочник контактов');
+      if (!silent) {
+        setError('Не удалось загрузить справочник контактов');
+      }
     } finally {
-      if (abortRef.current === controller) {
+      if (controller && abortRef.current === controller) {
+        manualInFlightRef.current = false;
         setLoading(false);
       }
     }
   }, [canManage, offset, debouncedQuery, skipBotFilter]);
 
   useEffect(() => {
-    fetchContacts();
+    void fetchContacts();
   }, [fetchContacts]);
+
+  useAutoRefresh(() => fetchContacts({ silent: true }), {
+    enabled: canManage && Object.keys(togglingIds).length === 0,
+    intervalMs: 30000,
+    minFocusGapMs: 3000,
+  });
 
   if (!canManage) {
     return (

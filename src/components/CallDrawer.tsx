@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { CallDetail, CallOutputsSettingsResponse } from '@/types/telephony';
 import { useAudioPlayer } from './AudioPlayerContext';
 import { useAuth } from './AuthContext';
@@ -8,6 +8,7 @@ import { formatDuration, formatDateTimeFull, formatTime } from '@/lib/date-utils
 import { getEmployeeLabel } from '@/lib/departments-filter';
 import { apiFetch, extractApiError } from '@/lib/api-client';
 import { exportSingleCall, CallExportFormat } from '@/lib/call-export';
+import { useAutoRefresh } from '@/lib/use-auto-refresh';
 import { BitrixContactsModal, useCallContactsLookup } from './BitrixContactsModal';
 import {
   X,
@@ -29,6 +30,7 @@ import {
 interface CallDrawerProps {
   callId: number | null;
   onClose: () => void;
+  onCallUpdated?: () => void;
 }
 
 const RECIPIENT_LABELS: Record<'chat' | 'contact' | 'company' | 'deal', string> = {
@@ -142,7 +144,7 @@ function isCallStillProcessing(d: CallDetail): boolean {
 type RetrySection = 'transcription' | 'summary' | 'bitrix';
 type SpeakerFilter = 'all' | 'client' | 'staff';
 
-export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
+export default function CallDrawer({ callId, onClose, onCallUpdated }: CallDrawerProps) {
   const [detail, setDetail] = useState<CallDetail | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -158,15 +160,19 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
     summary: null,
     bitrix: null,
   });
+  const requestSeqRef = useRef(0);
 
   const { hasRole } = useAuth();
   const canManage = hasRole('manager', 'admin');
   const { playCall, currentCall, audioKind, audioError } = useAudioPlayer();
   const { loadingCallId, modalState: contactsModalState, closeModal: closeContactsModal, lookupCallContacts } = useCallContactsLookup();
 
-  const fetchCallDetail = useCallback(async (id: number) => {
+  const fetchCallDetail = useCallback(async (id: number, opts?: { silent?: boolean }) => {
+    const seq = ++requestSeqRef.current;
+    const silent = opts?.silent ?? false;
     try {
       const res = await apiFetch(`/api/calls/${id}`, { cache: 'no-store' });
+      if (seq !== requestSeqRef.current) return null;
       if (!res.ok) {
         if (res.status === 404) {
           throw new Error('Звонок не найден в базе');
@@ -177,14 +183,39 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
         throw new Error(await extractApiError(res, `Ошибка сервера (${res.status})`));
       }
       const data: CallDetail = await res.json();
+      if (seq !== requestSeqRef.current) return null;
       setDetail(data);
       setError(null);
       return data;
     } catch (err: any) {
-      setError(err.message || 'Ошибка загрузки данных звонка');
+      if (seq !== requestSeqRef.current) return null;
+      if (!silent) {
+        setError(err.message || 'Ошибка загрузки данных звонка');
+      }
       return null;
     }
   }, []);
+
+  const fetchCallOutputsSetting = useCallback(async () => {
+    if (!canManage) return;
+    try {
+      const res = await apiFetch('/api/settings/call-outputs', { cache: 'no-store' });
+      if (!res.ok) return;
+      const data: CallOutputsSettingsResponse | null = await res.json();
+      if (!data) return;
+      const summaryActive =
+        typeof data.summary_enabled === 'boolean'
+          ? data.summary_enabled
+          : typeof data.enabled === 'boolean'
+          ? data.enabled
+          : null;
+      if (summaryActive !== null) {
+        setCallOutputsEnabled(summaryActive);
+      }
+    } catch {
+      // Ignore silent setting fetch failure
+    }
+  }, [canManage]);
 
   useEffect(() => {
     setBotDiagnosticsOpen(false);
@@ -196,44 +227,44 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
     setRetryErrors({ transcription: null, summary: null, bitrix: null });
 
     if (!callId) {
+      requestSeqRef.current += 1;
       setDetail(null);
       setError(null);
       return;
     }
 
     setLoading(true);
-    fetchCallDetail(callId).finally(() => setLoading(false));
-
-    if (canManage) {
-      apiFetch('/api/settings/call-outputs', { cache: 'no-store' })
-        .then((res) => (res.ok ? res.json() : null))
-        .then((data: CallOutputsSettingsResponse | null) => {
-          if (!data) return;
-          const summaryActive =
-            typeof data.summary_enabled === 'boolean'
-              ? data.summary_enabled
-              : typeof data.enabled === 'boolean'
-              ? data.enabled
-              : null;
-          if (summaryActive !== null) {
-            setCallOutputsEnabled(summaryActive);
-          }
-        })
-        .catch(() => {});
-    }
-  }, [callId, canManage, fetchCallDetail]);
+    void fetchCallDetail(callId).finally(() => setLoading(false));
+    void fetchCallOutputsSetting();
+  }, [callId, fetchCallDetail, fetchCallOutputsSetting]);
 
   const stillProcessing = detail ? isCallStillProcessing(detail) : false;
 
+  useAutoRefresh(
+    async () => {
+      if (!callId) return;
+      await Promise.all([
+        fetchCallDetail(callId, { silent: true }),
+        fetchCallOutputsSetting(),
+      ]);
+    },
+    {
+      enabled: callId !== null && !activeRetryKey,
+      intervalMs: stillProcessing ? 5000 : 30000,
+      minFocusGapMs: 1500,
+    }
+  );
+
   useEffect(() => {
-    if (!callId || !stillProcessing) return;
-
-    const interval = setInterval(() => {
-      fetchCallDetail(callId);
-    }, 5000);
-
-    return () => clearInterval(interval);
-  }, [callId, stillProcessing, fetchCallDetail]);
+    if (!callId || contactsModalState) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [callId, contactsModalState, onClose]);
 
   if (!callId) return null;
 
@@ -281,6 +312,7 @@ export default function CallDrawer({ callId, onClose }: CallDrawerProps) {
 
       onAccepted?.();
       await fetchCallDetail(detail.id);
+      onCallUpdated?.();
     } catch {
       setRetryErrors((prev) => ({ ...prev, [section]: fallbackError }));
     } finally {

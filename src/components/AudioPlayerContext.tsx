@@ -13,7 +13,6 @@ interface AudioPlayerContextType {
   duration: number;
   playbackRate: number;
   audioError: string | null;
-  audioUrl: string | null;
   playCall: (call: CallListItem, kind?: AudioKind) => void;
   togglePlay: () => void;
   seek: (seconds: number) => void;
@@ -30,7 +29,6 @@ const AudioPlayerContext = createContext<AudioPlayerContextType>({
   duration: 0,
   playbackRate: 1,
   audioError: null,
-  audioUrl: null,
   playCall: () => {},
   togglePlay: () => {},
   seek: () => {},
@@ -49,8 +47,7 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
   const [audioError, setAudioError] = useState<string | null>(null);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
-
-  const audioUrl = currentCall ? `/api/calls/${currentCall.id}/audio/${audioKind}` : null;
+  const closingRef = useRef(false);
 
   useEffect(() => {
     if (!audioRef.current) {
@@ -65,6 +62,7 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     };
     const handleEnded = () => setIsPlaying(false);
     const handleError = () => {
+      if (closingRef.current || !audio.getAttribute('src')) return;
       setAudioError('Запись недоступна');
       setIsPlaying(false);
       setDuration(0);
@@ -80,6 +78,8 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
     audio.addEventListener('pause', handlePause);
 
     return () => {
+      closingRef.current = true;
+      audio.pause();
       audio.removeEventListener('timeupdate', handleTimeUpdate);
       audio.removeEventListener('loadedmetadata', handleLoadedMetadata);
       audio.removeEventListener('ended', handleEnded);
@@ -91,6 +91,7 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
 
   const playCall = (call: CallListItem, kind?: AudioKind) => {
     const selectedKind = kind || (call.has_recording ? 'mix' : call.has_message ? 'message' : 'mix');
+    closingRef.current = false;
     setCurrentCall(call);
     setAudioKindState(selectedKind);
     setAudioError(null);
@@ -101,8 +102,8 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
       audioRef.current.pause();
       audioRef.current.currentTime = 0;
       audioRef.current.src = `/api/calls/${call.id}/audio/${selectedKind}`;
-      audioRef.current.playbackRate = playbackRate;
       audioRef.current.load();
+      audioRef.current.playbackRate = playbackRate;
       audioRef.current.play().catch(() => {
         setIsPlaying(false);
       });
@@ -138,6 +139,7 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
 
   const setAudioKind = (kind: AudioKind) => {
     if (!currentCall) return;
+    closingRef.current = false;
     setAudioKindState(kind);
     setAudioError(null);
     setCurrentTime(0);
@@ -148,6 +150,7 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
       audioRef.current.currentTime = 0;
       audioRef.current.src = `/api/calls/${currentCall.id}/audio/${kind}`;
       audioRef.current.load();
+      audioRef.current.playbackRate = playbackRate;
       if (wasPlaying) {
         audioRef.current.play().catch(() => setIsPlaying(false));
       }
@@ -155,11 +158,14 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
   };
 
   const closePlayer = () => {
+    closingRef.current = true;
     if (audioRef.current) {
       audioRef.current.pause();
-      audioRef.current.src = '';
+      audioRef.current.removeAttribute('src');
+      audioRef.current.load();
     }
     setCurrentCall(null);
+    setAudioError(null);
     setIsPlaying(false);
     setCurrentTime(0);
     setDuration(0);
@@ -175,7 +181,6 @@ export function AudioPlayerProvider({ children }: { children: React.ReactNode })
         duration,
         playbackRate,
         audioError,
-        audioUrl,
         playCall,
         togglePlay,
         seek,

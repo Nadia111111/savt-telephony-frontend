@@ -15,6 +15,7 @@ import CustomSelect from '@/components/CustomSelect';
 import CustomDatePicker from '@/components/CustomDatePicker';
 import CustomTimePicker from '@/components/CustomTimePicker';
 import { apiFetch, extractApiError } from '@/lib/api-client';
+import { useAutoRefresh } from '@/lib/use-auto-refresh';
 import {
   Phone,
   Clock,
@@ -100,13 +101,24 @@ function useRemoteSetting<T extends object>(canManage: boolean, config: RemoteSe
   const [unavailableReason, setUnavailableReason] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const successTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (successTimerRef.current !== null) {
+        window.clearTimeout(successTimerRef.current);
+      }
+    };
+  }, []);
 
   const fetchState = useCallback(
-    async (preserveError = false) => {
+    async (preserveError = false, silent = false) => {
       if (!canManage) return;
-      setLoading(true);
-      if (!preserveError) {
-        setError(null);
+      if (!silent) {
+        setLoading(true);
+        if (!preserveError) {
+          setError(null);
+        }
       }
       try {
         const res = await apiFetch(config.endpoint, { cache: 'no-store' });
@@ -125,16 +137,25 @@ function useRemoteSetting<T extends object>(canManage: boolean, config: RemoteSe
           return;
         }
         if (!res.ok) {
-          setError(await extractApiError(res, `${config.loadErrorFallback} (${res.status})`));
+          if (!silent) {
+            setError(await extractApiError(res, `${config.loadErrorFallback} (${res.status})`));
+          }
           return;
         }
         const json: T = await res.json();
         setData(json);
         setUnavailableReason(null);
+        if (!preserveError) {
+          setError(null);
+        }
       } catch {
-        setUnavailableReason(config.loadErrorFallback);
+        if (!silent) {
+          setUnavailableReason(config.loadErrorFallback);
+        }
       } finally {
-        setLoading(false);
+        if (!silent) {
+          setLoading(false);
+        }
       }
     },
     [
@@ -178,7 +199,10 @@ function useRemoteSetting<T extends object>(canManage: boolean, config: RemoteSe
         setData(saved);
         setUnavailableReason(null);
         setSuccess(successMessage);
-        setTimeout(() => setSuccess(null), 3500);
+        if (successTimerRef.current !== null) {
+          window.clearTimeout(successTimerRef.current);
+        }
+        successTimerRef.current = window.setTimeout(() => setSuccess(null), 3500);
       }
     } catch {
       failed = true;
@@ -347,6 +371,9 @@ export default function SettingsPage() {
   const canManage = hasRole('manager', 'admin');
 
   const [settings, setSettings] = useState<TelephonySettings>(DEFAULT_SETTINGS);
+  const [settingsLoaded, setSettingsLoaded] = useState<boolean>(false);
+  const [settingsDirty, setSettingsDirty] = useState<boolean>(false);
+  const settingsDirtyRef = useRef<boolean>(false);
   const [departmentOptions, setDepartmentOptions] = useState<Array<{ sector: number; label: string }>>([]);
   const [departmentsLoading, setDepartmentsLoading] = useState<boolean>(true);
   const [departmentsError, setDepartmentsError] = useState<string | null>(null);
@@ -365,6 +392,15 @@ export default function SettingsPage() {
   const [holidaysError, setHolidaysError] = useState<string | null>(null);
   const [holidaysSuccess, setHolidaysSuccess] = useState<string | null>(null);
 
+  const updateSettings = useCallback(
+    (updater: TelephonySettings | ((prev: TelephonySettings) => TelephonySettings)) => {
+      setSettingsDirty(true);
+      settingsDirtyRef.current = true;
+      setSettings(updater);
+    },
+    []
+  );
+
   const voiceBotSetting = useRemoteSetting<VoiceBotSettingsResponse>(canManage, {
     endpoint: '/api/settings/voice-bot',
     unavailable503Message: 'Настройка недоступна: нет связи с Asterisk (503)',
@@ -382,10 +418,13 @@ export default function SettingsPage() {
   });
 
   // Загрузка списка отделов для резервного сектора
-  const fetchDepartments = useCallback(async () => {
+  const fetchDepartments = useCallback(async (opts?: { silent?: boolean }) => {
     if (!canManage) return;
-    setDepartmentsLoading(true);
-    setDepartmentsError(null);
+    const silent = opts?.silent ?? false;
+    if (!silent) {
+      setDepartmentsLoading(true);
+      setDepartmentsError(null);
+    }
     try {
       const res = await apiFetch('/api/departments', { cache: 'no-store' });
       if (!res.ok) {
@@ -400,11 +439,16 @@ export default function SettingsPage() {
         }))
         .sort((a, b) => a.sector - b.sector);
       setDepartmentOptions(options);
+      setDepartmentsError(null);
     } catch (err: any) {
-      setDepartmentsError(err?.message || 'Ошибка загрузки списка отделов');
-      setDepartmentOptions([]);
+      if (!silent) {
+        setDepartmentsError(err?.message || 'Ошибка загрузки списка отделов');
+        setDepartmentOptions([]);
+      }
     } finally {
-      setDepartmentsLoading(false);
+      if (!silent) {
+        setDepartmentsLoading(false);
+      }
     }
   }, [canManage]);
 
@@ -420,10 +464,15 @@ export default function SettingsPage() {
   }, [departmentOptions, settings.default_sector]);
 
   // Загрузка настроек телефонии
-  const fetchSettings = useCallback(async () => {
+  const fetchSettings = useCallback(async (opts?: { silent?: boolean; onlyIfClean?: boolean }) => {
     if (!canManage) return;
-    setLoading(true);
-    setSettingsError(null);
+    const silent = opts?.silent ?? false;
+    const onlyIfClean = opts?.onlyIfClean ?? false;
+    if (onlyIfClean && settingsDirtyRef.current) return;
+    if (!silent) {
+      setLoading(true);
+      setSettingsError(null);
+    }
     try {
       const res = await apiFetch('/api/settings/telephony', { cache: 'no-store' });
       if (res.status === 403) {
@@ -431,23 +480,34 @@ export default function SettingsPage() {
         return;
       }
       if (!res.ok) {
-        throw new Error(`Статус ${res.status}`);
+        throw new Error(await extractApiError(res, `Ошибка загрузки настроек АТС (${res.status})`));
       }
       const data: TelephonySettings = await res.json();
+      if (onlyIfClean && settingsDirtyRef.current) return;
       setSettings(data);
-    } catch {
-      // При недоступности бэкенда держим стандартные настройки
-      setSettings(DEFAULT_SETTINGS);
+      setSettingsLoaded(true);
+      setSettingsDirty(false);
+      settingsDirtyRef.current = false;
+      setSettingsError(null);
+    } catch (err: any) {
+      if (!silent) {
+        setSettingsError(err?.message || 'Не удалось загрузить параметры АТС с сервера');
+      }
     } finally {
-      setLoading(false);
+      if (!silent) {
+        setLoading(false);
+      }
     }
   }, [canManage]);
 
   // Загрузка праздничных дат
-  const fetchHolidays = useCallback(async () => {
+  const fetchHolidays = useCallback(async (opts?: { silent?: boolean }) => {
     if (!canManage) return;
-    setLoadingHolidays(true);
-    setHolidaysError(null);
+    const silent = opts?.silent ?? false;
+    if (!silent) {
+      setLoadingHolidays(true);
+      setHolidaysError(null);
+    }
     try {
       const res = await apiFetch('/api/settings/holidays', { cache: 'no-store' });
       if (res.status === 403) {
@@ -455,24 +515,29 @@ export default function SettingsPage() {
         return;
       }
       if (!res.ok) {
-        throw new Error(`Статус ${res.status}`);
+        throw new Error(await extractApiError(res, `Ошибка загрузки праздников (${res.status})`));
       }
       const data = await res.json();
       setHolidays(Array.isArray(data.dates) ? data.dates : []);
-    } catch {
-      setHolidays(['2026-12-31', '2027-01-01']);
+      setHolidaysError(null);
+    } catch (err: any) {
+      if (!silent) {
+        setHolidaysError(err?.message || 'Не удалось загрузить календарь праздников');
+      }
     } finally {
-      setLoadingHolidays(false);
+      if (!silent) {
+        setLoadingHolidays(false);
+      }
     }
   }, [canManage]);
 
   useEffect(() => {
     if (!canManage) return;
-    fetchSettings();
-    fetchDepartments();
-    fetchHolidays();
-    voiceBotSetting.fetchState();
-    callOutputsSetting.fetchState();
+    void fetchSettings();
+    void fetchDepartments();
+    void fetchHolidays();
+    void voiceBotSetting.fetchState();
+    void callOutputsSetting.fetchState();
   }, [
     canManage,
     fetchSettings,
@@ -482,9 +547,32 @@ export default function SettingsPage() {
     callOutputsSetting.fetchState,
   ]);
 
+  useAutoRefresh(
+    async () => {
+      await Promise.all([
+        fetchSettings({ silent: true, onlyIfClean: true }),
+        fetchDepartments({ silent: true }),
+        fetchHolidays({ silent: true }),
+        voiceBotSetting.fetchState(false, true),
+        callOutputsSetting.fetchState(false, true),
+      ]);
+    },
+    {
+      enabled:
+        canManage &&
+        !savingSettings &&
+        !addingHoliday &&
+        !deletingHoliday &&
+        !voiceBotSetting.savingKey &&
+        !callOutputsSetting.savingKey,
+      intervalMs: 30000,
+      minFocusGapMs: 3000,
+    }
+  );
+
   // Переключение дня недели
   const toggleDay = (day: DayOfWeek) => {
-    setSettings((prev) => {
+    updateSettings((prev) => {
       const exists = prev.work_days.includes(day);
       const updated = exists
         ? prev.work_days.filter((d) => d !== day)
@@ -503,6 +591,11 @@ export default function SettingsPage() {
     e.preventDefault();
     setSettingsError(null);
     setSettingsSuccess(null);
+
+    if (!settingsLoaded) {
+      setSettingsError('Параметры АТС не загружены с сервера — обновите страницу перед сохранением');
+      return;
+    }
 
     if (settings.work_days.length === 0) {
       setSettingsError('Выберите хотя бы один рабочий день недели');
@@ -531,6 +624,8 @@ export default function SettingsPage() {
 
       const savedData: TelephonySettings = await res.json();
       setSettings(savedData);
+      setSettingsDirty(false);
+      settingsDirtyRef.current = false;
       setSettingsSuccess('Параметры АТС успешно сохранены на сервере Asterisk');
       setTimeout(() => setSettingsSuccess(null), 4000);
     } catch (err: any) {
@@ -567,17 +662,13 @@ export default function SettingsPage() {
       if (res.status === 204 || res.ok) {
         setHolidaysSuccess(`Праздничная дата ${newHolidayDate} добавлена`);
         setNewHolidayDate('');
-        fetchHolidays();
+        await fetchHolidays({ silent: true });
         setTimeout(() => setHolidaysSuccess(null), 4000);
       } else {
         setHolidaysError(await extractApiError(res, `Ошибка добавления даты (${res.status})`));
       }
     } catch {
-      // Fallback для оффлайн/демо режима
-      setHolidays((prev) => [...prev, newHolidayDate].sort());
-      setNewHolidayDate('');
-      setHolidaysSuccess('Дата добавлена (демо-режим)');
-      setTimeout(() => setHolidaysSuccess(null), 4000);
+      setHolidaysError('Не удалось связаться с сервером для добавления праздничной даты');
     } finally {
       setAddingHoliday(false);
     }
@@ -601,12 +692,12 @@ export default function SettingsPage() {
       }
 
       if (res.status === 204 || res.ok) {
-        fetchHolidays();
+        await fetchHolidays({ silent: true });
       } else {
         setHolidaysError(await extractApiError(res, `Ошибка удаления (${res.status})`));
       }
     } catch {
-      setHolidays((prev) => prev.filter((d) => d !== date));
+      setHolidaysError('Не удалось связаться с сервером для удаления праздничной даты');
     } finally {
       setDeletingHoliday(null);
     }
@@ -987,7 +1078,7 @@ export default function SettingsPage() {
                   </label>
                   <CustomTimePicker
                     value={settings.opens_at}
-                    onChange={(val) => setSettings({ ...settings, opens_at: val })}
+                    onChange={(val) => updateSettings((prev) => ({ ...prev, opens_at: val }))}
                   />
                 </div>
 
@@ -997,7 +1088,7 @@ export default function SettingsPage() {
                   </label>
                   <CustomTimePicker
                     value={settings.closes_at}
-                    onChange={(val) => setSettings({ ...settings, closes_at: val })}
+                    onChange={(val) => updateSettings((prev) => ({ ...prev, closes_at: val }))}
                   />
                 </div>
               </div>
@@ -1021,7 +1112,7 @@ export default function SettingsPage() {
                     min={1}
                     max={5}
                     value={settings.menu_attempts}
-                    onChangeValue={(num) => setSettings({ ...settings, menu_attempts: num })}
+                    onChangeValue={(num) => updateSettings((prev) => ({ ...prev, menu_attempts: num }))}
                   />
                   <span style={{ fontSize: 11, color: 'var(--muted)' }}>Обычно 3 попытки ввода</span>
                 </div>
@@ -1034,7 +1125,7 @@ export default function SettingsPage() {
                     min={1}
                     max={30}
                     value={settings.menu_timeout_seconds}
-                    onChangeValue={(num) => setSettings({ ...settings, menu_timeout_seconds: num })}
+                    onChangeValue={(num) => updateSettings((prev) => ({ ...prev, menu_timeout_seconds: num }))}
                   />
                   <span style={{ fontSize: 11, color: 'var(--muted)' }}>По умолчанию 6 секунд</span>
                 </div>
@@ -1047,7 +1138,7 @@ export default function SettingsPage() {
                   </label>
                   <CustomSelect
                     value={settings.default_sector}
-                    onChange={(val) => setSettings({ ...settings, default_sector: Number(val) })}
+                    onChange={(val) => updateSettings((prev) => ({ ...prev, default_sector: Number(val) }))}
                     options={sectorSelectOptions.map((s) => ({
                       value: s.sector,
                       label: s.label,
@@ -1072,7 +1163,7 @@ export default function SettingsPage() {
                     min={5}
                     max={120}
                     value={settings.ring_time_seconds}
-                    onChangeValue={(num) => setSettings({ ...settings, ring_time_seconds: num })}
+                    onChangeValue={(num) => updateSettings((prev) => ({ ...prev, ring_time_seconds: num }))}
                   />
                   <span style={{ fontSize: 11, color: 'var(--muted)' }}>Сколько звонить сотруднику (по умолч. 20 с)</span>
                 </div>
@@ -1097,7 +1188,7 @@ export default function SettingsPage() {
                     min={10}
                     max={600}
                     value={settings.voicemail_max_seconds}
-                    onChangeValue={(num) => setSettings({ ...settings, voicemail_max_seconds: num })}
+                    onChangeValue={(num) => updateSettings((prev) => ({ ...prev, voicemail_max_seconds: num }))}
                   />
                   <span style={{ fontSize: 11, color: 'var(--muted)' }}>По умолчанию 120 секунд</span>
                 </div>
@@ -1110,7 +1201,7 @@ export default function SettingsPage() {
                     min={1}
                     max={30}
                     value={settings.voicemail_silence_seconds}
-                    onChangeValue={(num) => setSettings({ ...settings, voicemail_silence_seconds: num })}
+                    onChangeValue={(num) => updateSettings((prev) => ({ ...prev, voicemail_silence_seconds: num }))}
                   />
                   <span style={{ fontSize: 11, color: 'var(--muted)' }}>Завершение записи при молчании</span>
                 </div>
@@ -1126,7 +1217,7 @@ export default function SettingsPage() {
                       type="radio"
                       name="queue_mode"
                       checked={settings.queue_wait_seconds === null}
-                      onChange={() => setSettings({ ...settings, queue_wait_seconds: null })}
+                      onChange={() => updateSettings((prev) => ({ ...prev, queue_wait_seconds: null }))}
                     />
                     Без таймаута (клиент ожидает без ограничения)
                   </label>
@@ -1135,7 +1226,7 @@ export default function SettingsPage() {
                       type="radio"
                       name="queue_mode"
                       checked={settings.queue_wait_seconds !== null}
-                      onChange={() => setSettings({ ...settings, queue_wait_seconds: 120 })}
+                      onChange={() => updateSettings((prev) => ({ ...prev, queue_wait_seconds: 120 }))}
                     />
                     Ограничить в секундах
                   </label>
@@ -1147,7 +1238,7 @@ export default function SettingsPage() {
                       min={10}
                       max={600}
                       value={settings.queue_wait_seconds}
-                      onChangeValue={(num) => setSettings({ ...settings, queue_wait_seconds: num })}
+                      onChangeValue={(num) => updateSettings((prev) => ({ ...prev, queue_wait_seconds: num }))}
                       style={{ width: '200px' }}
                     />
                     <span style={{ fontSize: 11, color: 'var(--muted)' }}>секунд до автоответчика</span>
@@ -1174,10 +1265,14 @@ export default function SettingsPage() {
               type="submit"
               className="btn btn-primary"
               style={{ width: '100%', padding: '12px', fontSize: 14, fontWeight: 500, justifyContent: 'center' }}
-              disabled={savingSettings}
+              disabled={savingSettings || !settingsLoaded}
             >
               <Save size={16} />
-              {savingSettings ? 'Сохранение настроек в Asterisk...' : 'Сохранить параметры АТС'}
+              {savingSettings
+                ? 'Сохранение настроек в Asterisk...'
+                : settingsDirty
+                ? 'Сохранить параметры АТС (есть несохранённые изменения)'
+                : 'Сохранить параметры АТС'}
             </button>
           </form>
         </div>

@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation';
 import { useTheme } from '@/lib/theme-context';
 import { useAuth } from './AuthContext';
 import { HealthStatus, UserRole } from '@/types/telephony';
+import { useAutoRefresh } from '@/lib/use-auto-refresh';
 import { Sun, Moon, LogOut, RefreshCw, KeyRound } from 'lucide-react';
 
 const ROLE_LABELS: Record<UserRole, string> = {
@@ -43,12 +44,13 @@ export default function Topbar() {
   }, []);
 
   useEffect(() => {
-    fetchHealth();
-    const interval = setInterval(() => {
-      fetchHealth();
-    }, 10000);
-    return () => clearInterval(interval);
+    void fetchHealth();
   }, [fetchHealth]);
+
+  useAutoRefresh(() => fetchHealth(false), {
+    intervalMs: 15000,
+    minFocusGapMs: 2000,
+  });
 
   const getPageTitle = () => {
     switch (pathname) {
@@ -106,7 +108,7 @@ export default function Topbar() {
       label = 'АТС онлайн';
     } else if (health.ami === 'disabled') {
       dotClass = 'disabled';
-      label = 'Демо-режим';
+      label = 'AMI отключён';
     } else if (health.ami === 'disconnected' || health.db === 'down' || health.status === 'degraded') {
       dotClass = 'degraded';
       label = health.ami === 'disconnected' ? 'Asterisk отключен' : 'Деградация АТС';
