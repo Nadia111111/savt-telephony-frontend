@@ -125,8 +125,8 @@ export default function UsersAdminPage() {
       setCreateError('Укажите логин пользователя');
       return;
     }
-    if (newPassword.length < 15 || newPassword.length > 128) {
-      setCreateError('Пароль должен содержать от 15 до 128 символов');
+    if (newPassword.length < 8 || newPassword.length > 128) {
+      setCreateError('Пароль должен содержать от 8 до 128 символов');
       return;
     }
 
@@ -174,8 +174,8 @@ export default function UsersAdminPage() {
     if (!editingUser) return;
     setEditError(null);
 
-    if (editPassword && (editPassword.length < 15 || editPassword.length > 128)) {
-      setEditError('Новый пароль должен содержать от 15 до 128 символов');
+    if (editPassword && (editPassword.length < 8 || editPassword.length > 128)) {
+      setEditError('Новый пароль должен содержать от 8 до 128 символов');
       return;
     }
 
@@ -415,15 +415,16 @@ export default function UsersAdminPage() {
 
               <div>
                 <label style={{ display: 'block', fontSize: 12, fontWeight: 500, color: 'var(--muted)', marginBottom: 6 }}>
-                  Пароль (15–128 символов)*
+                  Пароль (8–128 символов)*
                 </label>
                 <input
                   type="password"
                   required
-                  minLength={15}
+                  minLength={8}
                   maxLength={128}
                   value={newPassword}
                   onChange={(e) => setNewPassword(e.target.value)}
+                  placeholder="Минимум 8 символов"
                   style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--card)', color: 'var(--dark)', fontSize: 13 }}
                 />
               </div>
@@ -496,15 +497,15 @@ export default function UsersAdminPage() {
 
               <div>
                 <label style={{ display: 'block', fontSize: 12, fontWeight: 500, color: 'var(--muted)', marginBottom: 6 }}>
-                  Новый пароль (оставьте пустым, если не меняете; 15–128 символов)
+                  Новый пароль (оставьте пустым, если не меняете; 8–128 символов)
                 </label>
                 <input
                   type="password"
-                  minLength={15}
+                  minLength={8}
                   maxLength={128}
                   value={editPassword}
                   onChange={(e) => setEditPassword(e.target.value)}
-                  placeholder="Новый пароль (опционально)"
+                  placeholder="Новый пароль (опционально, от 8 символов)"
                   style={{ width: '100%', padding: '9px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--card)', color: 'var(--dark)', fontSize: 13 }}
                 />
               </div>

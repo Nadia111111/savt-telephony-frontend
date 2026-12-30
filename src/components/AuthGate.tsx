@@ -280,8 +280,8 @@ function ChangePasswordModal() {
     e.preventDefault();
     setError(null);
 
-    if (newPassword.length < 15 || newPassword.length > 128) {
-      setError('Новый пароль должен содержать от 15 до 128 символов');
+    if (newPassword.length < 8 || newPassword.length > 128) {
+      setError('Новый пароль должен содержать от 8 до 128 символов');
       return;
     }
 
@@ -379,16 +379,17 @@ function ChangePasswordModal() {
 
           <div>
             <label style={{ display: 'block', fontSize: 12, fontWeight: 500, color: 'var(--muted)', marginBottom: 6 }}>
-              Новый пароль (15–128 символов)
+              Новый пароль (8–128 символов)
             </label>
             <input
               type="password"
               autoComplete="new-password"
               required
-              minLength={15}
+              minLength={8}
               maxLength={128}
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
+              placeholder="Минимум 8 символов"
               style={{
                 width: '100%',
                 padding: '9px 12px',
@@ -409,10 +410,11 @@ function ChangePasswordModal() {
               type="password"
               autoComplete="new-password"
               required
-              minLength={15}
+              minLength={8}
               maxLength={128}
               value={confirmPassword}
               onChange={(e) => setConfirmPassword(e.target.value)}
+              placeholder="Повторите пароль (от 8 символов)"
               style={{
                 width: '100%',
                 padding: '9px 12px',
